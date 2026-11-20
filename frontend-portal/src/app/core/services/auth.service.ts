@@ -1,6 +1,7 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
 import { ApiService } from './api.service';
 import { firstValueFrom } from 'rxjs';
+import { environment } from '../../environments/environment';
 
 interface TokenResponse {
   access_token: string;
@@ -11,7 +12,6 @@ interface TokenResponse {
 interface SmsResponse {
   mensagem: string;
   ttl_segundos: number;
-  dev_codigo?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -26,14 +26,21 @@ export class AuthService {
 
   async solicitarSms(cpf: string): Promise<SmsResponse> {
     const res = await firstValueFrom(
-      this.api.post<SmsResponse>('/auth/sms/request', { cpf })
+      this.api.post<SmsResponse>('/auth/sms/request', {
+        cpf,
+        estabelecimento_id: environment.estabelecimentoId,
+      })
     );
     return res;
   }
 
   async verificarSms(cpf: string, codigo: string): Promise<void> {
     const res = await firstValueFrom(
-      this.api.post<TokenResponse>('/auth/sms/verify', { cpf, codigo })
+      this.api.post<TokenResponse>('/auth/sms/verify', {
+        cpf,
+        codigo,
+        estabelecimento_id: environment.estabelecimentoId,
+      })
     );
     this._salvarTokens(res);
   }

@@ -54,17 +54,11 @@
       @if (etapa() === 'codigo') {
         <form class="auth-form" (ngSubmit)="verificarCodigo()">
           <p class="info-text">
-            Código enviado para o CPF <strong>{{ cpf() }}</strong>
+            Se o CPF <strong>{{ cpf() }}</strong> estiver cadastrado, enviamos um código para o WhatsApp do cadastro.
           </p>
 
-          @if (devCodigo()) {
-            <div class="dev-badge">
-              🛠 Dev mode — código: <strong>{{ devCodigo() }}</strong>
-            </div>
-          }
-
           <div class="form-group">
-            <label for="codigo">Código SMS</label>
+            <label for="codigo">Código do WhatsApp</label>
             <input
               id="codigo"
               type="text"

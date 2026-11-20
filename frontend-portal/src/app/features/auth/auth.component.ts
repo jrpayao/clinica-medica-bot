@@ -22,7 +22,6 @@ export class AuthComponent {
   readonly etapa = signal<'cpf' | 'codigo'>('cpf');
   readonly cpf = signal('');
   readonly codigo = signal('');
-  readonly devCodigo = signal(''); // mostrado em dev
 
   // Fluxo equipe
   readonly email = signal('');
@@ -66,11 +65,10 @@ export class AuthComponent {
     this.carregando.set(true);
     this.erro.set('');
     try {
-      const res = await this.auth.solicitarSms(this.cpfNumerosOnly);
-      this.devCodigo.set(res.dev_codigo ?? '');
+      await this.auth.solicitarSms(this.cpfNumerosOnly);
       this.etapa.set('codigo');
     } catch {
-      this.erro.set('CPF não encontrado ou erro ao enviar código. Verifique e tente novamente.');
+      this.erro.set('Não foi possível pedir o código agora. Aguarde alguns minutos e tente novamente.');
     } finally {
       this.carregando.set(false);
     }
