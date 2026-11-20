@@ -71,6 +71,10 @@ POSITIVOS = [
     "não tenho falta de ar, mas desmaiei",
     "sem dor de cabeça, quero me matar",
     "não tenho dor no peito mas quero morrer",
+    "não sinto nada e desmaiei",
+    "ele não tem reação e desmaiou",
+    "não tenho febre e desmaiei",
+    "sem dor com desmaio",
 ]
 
 NEGATIVOS = [

@@ -108,7 +108,12 @@ _NEGADOR_ANTES = re.compile(
     r"(?:\bnao\s+(?:tenho|tem|tive|sinto|sente|senti|estou\s+com|to\s+com|estou\s+sentindo|apresenta|ha)"
     r"|\bnunca\s+(?:tive|senti|tenho)|\bsem|\bnega)\s+(?:\w+\s+){0,2}$"
 )
-_FIM_DE_ORACAO = re.compile(r"[,;.!?]|\b(?:mas|porem|contudo|entretanto)\b")
+# Conjuncoes aditivas/adversativas ("e", "com") tambem encerram a negacao: em
+# "nao sinto nada e desmaiei" o desmaio nao e negado. "nem" continua negando.
+_FIM_DE_ORACAO = re.compile(
+    r"[,;.!?]|\b(?:e|mas|porem|contudo|entretanto|pois|so\s+que|e\s+tambem)\b"
+    r"|(?<!estou )(?<!to )\bcom\b"
+)
 
 
 def _negado(normalizado: str, inicio: int) -> bool:
