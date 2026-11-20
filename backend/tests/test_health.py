@@ -22,7 +22,24 @@ async def test_health_check_is_public():
     assert response.status_code == 200
 
 
-async def test_health_ready_ok_com_banco_e_redis():
+class _SessaoFalsa:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def execute(self, _consulta):
+        return None
+
+
+async def test_health_ready_ok_com_banco_e_redis(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    falso = MagicMock()
+    falso.ping = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.core.redis.get_redis_client", lambda: falso)
+    monkeypatch.setattr("app.core.database.AsyncSessionLocal", _SessaoFalsa)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         r = await client.get("/health/ready")
@@ -37,6 +54,7 @@ async def test_health_ready_503_quando_redis_cai(monkeypatch):
     falso = MagicMock()
     falso.ping = AsyncMock(side_effect=ConnectionError("fora"))
     monkeypatch.setattr("app.core.redis.get_redis_client", lambda: falso)
+    monkeypatch.setattr("app.core.database.AsyncSessionLocal", _SessaoFalsa)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         r = await client.get("/health/ready")
