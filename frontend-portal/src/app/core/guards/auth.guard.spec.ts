@@ -35,7 +35,12 @@ describe('authGuard', () => {
   });
 
   it('sem conexão para renovar mantém a tela aberta (os tokens continuam guardados)', async () => {
-    const { resultado } = rodar({ sessaoValida: () => false, renovar: async () => false, semConexao: (() => true) as any });
+    const { resultado } = rodar({ sessaoValida: () => false, renovar: async () => false, semConexao: (() => true) as any, getToken: () => 'a' });
     expect(await resultado).toBe(true);
+  });
+
+  it('sem conexão mas sem token não abre rota protegida', async () => {
+    const { resultado, tree } = rodar({ sessaoValida: () => false, renovar: async () => false, semConexao: (() => true) as any, getToken: () => null });
+    expect(await resultado).toBe(tree);
   });
 });

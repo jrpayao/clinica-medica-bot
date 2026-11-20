@@ -82,6 +82,7 @@ export class AuthService {
   private async _renovar(): Promise<boolean> {
     const refresh = typeof localStorage !== 'undefined' ? localStorage.getItem('refresh_token') : null;
     if (!refresh) {
+      this.semConexao.set(false);
       this.logout();
       return false;
     }
@@ -107,6 +108,7 @@ export class AuthService {
   }
 
   logout(): void {
+    this.semConexao.set(false);
     this._token.set(null);
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('access_token');

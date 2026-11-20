@@ -96,6 +96,22 @@ describe('AuthService — sessão', () => {
     expect(auth.semConexao()).toBe(false);
   });
 
+  it('logout e renovar sem refresh token zeram semConexao', async () => {
+    localStorage.setItem('refresh_token', 'r');
+    const auth = criar(vi.fn().mockReturnValue(throwError(() => ({ status: 0 }))));
+    await auth.renovar();
+    expect(auth.semConexao()).toBe(true);
+    auth.logout();
+    expect(auth.semConexao()).toBe(false);
+
+    localStorage.setItem('refresh_token', 'r');
+    const auth2 = criar(vi.fn().mockReturnValue(throwError(() => ({ status: 0 }))));
+    await auth2.renovar();
+    localStorage.removeItem('refresh_token');
+    expect(await auth2.renovar()).toBe(false);
+    expect(auth2.semConexao()).toBe(false);
+  });
+
   it('renovar sem refresh token falha sem chamar a API', async () => {
     const post = vi.fn();
     expect(await criar(post).renovar()).toBe(false);
