@@ -5,6 +5,8 @@ se há uma pergunta em aberto para o número (oferta da fila, reagendamento, ava
 é a resposta a ela.
 """
 
+import json
+
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,33 @@ from app.services.mensageria import limpar_pendencia, obter_pendencia, registrar
 from app.services.reagendamento_service import responder_reagendamento
 
 log = structlog.get_logger(__name__)
+
+
+async def _encerrar_pendencia_por_emergencia(
+    db: AsyncSession, redis, telefone: str, estabelecimento_id: int, pendencia: dict, categoria: str
+) -> None:
+    """Emergência durante uma pergunta em aberto: a oferta cai e o bloqueio fica gravado.
+
+    Sem isso o "1" seguinte ainda aceitaria a oferta e agendaria. O horário guardado volta para a agenda
+    (como numa recusa) e a conversa do número fica bloqueada para agendamento, como no chat.
+    """
+    try:
+        if pendencia.get("tipo") == "fila" and pendencia.get("fila_id") is not None:
+            await responder_oferta_fila(db, pendencia["fila_id"], "2")  # libera o horário, segue na lista
+        elif pendencia.get("tipo") == "reagendamento" and pendencia.get("oferta_id") is not None:
+            await responder_reagendamento(db, pendencia["oferta_id"], "0")  # recusa e avisa a recepção
+    except Exception:  # a orientação de emergência nunca pode falhar por causa da oferta
+        log.exception("whatsapp_oferta_nao_liberada_na_emergencia", tipo=pendencia.get("tipo"))
+    await limpar_pendencia(redis, telefone, estabelecimento_id)
+    token = await redis.get(f"chat:whatsapp:{estabelecimento_id}:{telefone}")
+    if isinstance(token, (str, bytes)):
+        token = token.decode() if isinstance(token, bytes) else token
+        await redis.set(
+            f"chat:emergencia:{token}",
+            json.dumps({"emergencia": True, "categoria": categoria}),
+            ex=1800,
+        )
+    log.warning("whatsapp_emergencia_em_pendencia", tipo=pendencia.get("tipo"), unidade=estabelecimento_id)
 
 
 async def tratar_resposta_pendente(
@@ -30,6 +59,7 @@ async def tratar_resposta_pendente(
     # Regra de ouro do chat vale aqui também: emergência vem antes de qualquer fluxo
     categoria = classificar_emergencia(mensagem)
     if categoria:
+        await _encerrar_pendencia_por_emergencia(db, redis, telefone, estabelecimento_id, pendencia, categoria)
         return mensagem_da_emergencia(categoria)
 
     if pendencia.get("estabelecimento_id") != estabelecimento_id:

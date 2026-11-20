@@ -416,7 +416,28 @@ async def test_webhook_entrega_a_resposta_ao_fluxo_pendente_e_responde_pelo_prov
     assert slot.status == SlotStatus.AGENDADO
 
 
-async def test_emergencia_em_resposta_pendente_orienta_samu_e_nao_registra_nada(db_session):
+async def test_emergencia_em_oferta_da_fila_derruba_a_oferta_e_o_um_seguinte_nao_agenda(db_session):
+    est, esp, prof, _ = await _unidade(db_session, com_slot=False)
+    redis, cpf = RedisFalso(), cpf_valido()
+    await _conversar(
+        db_session, redis, est,
+        ["oi", "João Pereira", "particular", "Sinto palpitação quando subo escada",
+         RESPOSTA_ENTRAR_NA_FILA, cpf, "(11) 97777-6666"],
+    )
+    vaga = await criar_slot(db_session, est, prof)
+    await nas_unidades_do_teste(processar_fila, db_session, redis, enviar=Caixa())
+    assert vaga.status == SlotStatus.RESERVADO
+
+    emergencia = await tratar_resposta_pendente(db_session, redis, "551177776666", "estou com falta de ar", est.id)
+    assert "192" in emergencia
+    seguinte = await tratar_resposta_pendente(db_session, redis, "551177776666", "1", est.id)
+
+    assert seguinte is None  # a oferta não existe mais: o "1" não chega a aceitar nada
+    assert vaga.status == SlotStatus.DISPONIVEL
+    assert (await db_session.execute(select(Atendimento).where(Atendimento.slot_id == vaga.id))).first() is None
+
+
+async def test_emergencia_em_resposta_pendente_orienta_samu_e_descarta_a_pergunta(db_session):
     est, _, prof, _ = await _unidade(db_session, com_slot=False)
     cliente = await criar_cliente(db_session, est, telefone="11911110000")
     redis = RedisFalso()
@@ -428,7 +449,7 @@ async def test_emergencia_em_resposta_pendente_orienta_samu_e_nao_registra_nada(
     resposta = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "estou com dor no peito", est.id)
 
     assert "192" in resposta
-    assert await mensageria.obter_pendencia(redis, cliente.telefone, est.id) is not None
+    assert await mensageria.obter_pendencia(redis, cliente.telefone, est.id) is None
 
 
 async def test_profissional_ve_o_resumo_de_triagem_no_painel_do_dia_e_a_recepcao_nao(db_session, async_client):
