@@ -1,7 +1,7 @@
 import enum
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Index, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -14,6 +14,7 @@ class ModalidadePagamento(str, enum.Enum):
 
 class Cliente(Base):
     __tablename__ = "clientes"
+    __table_args__ = (Index("uq_clientes_cpf_estabelecimento", "cpf", "estabelecimento_id", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     cpf: Mapped[str] = mapped_column(String(11), index=True, nullable=False)

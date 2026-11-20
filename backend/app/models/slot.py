@@ -1,7 +1,7 @@
 import enum
 from datetime import date, datetime, time
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, String, Time, func
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Index, String, Time, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -17,6 +17,7 @@ class SlotStatus(str, enum.Enum):
 
 class Slot(Base):
     __tablename__ = "slots"
+    __table_args__ = (Index("ix_slots_estabelecimento_data_status", "estabelecimento_id", "data", "status"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     profissional_id: Mapped[int] = mapped_column(ForeignKey("profissionais.id"), nullable=False)

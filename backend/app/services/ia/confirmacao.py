@@ -16,6 +16,7 @@ from app.models.atendimento import (
     AtendimentoUrgencia,
 )
 from app.models.slot import Slot, SlotStatus
+from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
 
@@ -51,9 +52,13 @@ async def confirmar_agendamento_chat(
             "erro": "Slot indisponivel para agendamento",
             "atendimento_id": None,
         }
-
-    # Reservar slot
-    slot.status = SlotStatus.AGENDADO
+    # Troca atômica: só um dos pedidos simultâneos fica com o horário
+    if not await tomar_slot(db, slot_id):
+        return {
+            "sucesso": False,
+            "erro": "Slot indisponivel para agendamento",
+            "atendimento_id": None,
+        }
 
     # Mapear canal
     canal_enum = AtendimentoCanal.WHATSAPP if canal == "WHATSAPP" else AtendimentoCanal.PORTAL

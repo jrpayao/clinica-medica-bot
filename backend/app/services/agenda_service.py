@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 
 import structlog
 from sqlalchemy import or_, outerjoin, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tempo import agora_local, fuso_do_estabelecimento
@@ -14,6 +15,7 @@ from app.models.profissional_estabelecimento import ProfissionalEstabelecimento
 from app.models.slot import Slot, SlotStatus
 from app.models.teleconsulta import Modalidade
 from app.schemas.atendimento import AtendimentoCreate
+from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
 
@@ -105,19 +107,29 @@ class AgendaService:
         await self._garantir_referencias_da_unidade(dados, slot, estabelecimento_id)
 
         if slot.status != SlotStatus.DISPONIVEL:
-            raise SlotIndisponivelError("Slot nao esta disponivel para agendamento")
+            raise SlotIndisponivelError("Esse horário acabou de ser ocupado")
 
         online = dados.modalidade == Modalidade.ONLINE
         if online and not slot.aceita_online:
             raise SlotIndisponivelError("Este horario nao aceita atendimento online")
 
-        slot.status = SlotStatus.AGENDADO
-
+        ocupado = SlotIndisponivelError("Esse horário acabou de ser ocupado")
         data = dados.model_dump()
         data["estabelecimento_id"] = estabelecimento_id
         atendimento = Atendimento(**data)
-        self.db.add(atendimento)
-        await self.db.flush()
+        try:
+            # Savepoint: se o índice único barrar, só este pedaço é desfeito e a sessão segue utilizável
+            async with self.db.begin_nested():
+                # UPDATE condicional: só um dos pedidos simultâneos fica com o horário
+                if not await tomar_slot(
+                    self.db, slot.id, estabelecimento_id=estabelecimento_id
+                ):
+                    raise ocupado
+                self.db.add(atendimento)
+                await self.db.flush()
+        except IntegrityError:
+            # Cinto e suspensório: índice único parcial em atendimentos(slot_id) para atendimentos ativos
+            raise ocupado from None
         await self.db.refresh(atendimento)
         if online:
             from app.services.telemedicina_service import criar_teleconsulta
@@ -157,6 +169,7 @@ class AgendaService:
                 select(ProfissionalEstabelecimento.id).where(
                     ProfissionalEstabelecimento.profissional_id == dados.profissional_id,
                     ProfissionalEstabelecimento.estabelecimento_id == estabelecimento_id,
+                    ProfissionalEstabelecimento.ativo == True,  # noqa: E712
                 )
             )
         ).scalar_one_or_none()

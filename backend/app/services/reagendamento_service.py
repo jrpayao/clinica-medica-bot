@@ -24,6 +24,7 @@ from app.models.reagendamento import (
 from app.models.slot import Slot, SlotStatus
 from app.services.agenda_service import AgendaService
 from app.services.mensageria import enviar_whatsapp, notificar_recepcao, registrar_pendencia
+from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
 
@@ -200,7 +201,8 @@ async def responder_reagendamento(
 
     slot_id = oferta.slot_ids[int(opcao) - 1]
     slot = (await db.execute(select(Slot).where(Slot.id == slot_id))).scalar_one_or_none()
-    if slot is None or slot.status != SlotStatus.DISPONIVEL:
+    # Toma o horário já: se outra pessoa chegou antes, o UPDATE condicional não pega nenhuma linha
+    if slot is None or not await tomar_slot(db, slot.id):
         restantes = [
             s.id for s, _ in await _descrever_slots(db, oferta.slot_ids)
             if s.id != slot_id and s.status == SlotStatus.DISPONIVEL
@@ -240,7 +242,6 @@ async def responder_reagendamento(
         estabelecimento_id=original.estabelecimento_id,
     )
     db.add(novo)
-    slot.status = SlotStatus.AGENDADO
     await db.flush()
     oferta.status = ReagendamentoStatus.ACEITA
     oferta.novo_atendimento_id = novo.id

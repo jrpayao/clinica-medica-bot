@@ -271,6 +271,8 @@ def _db_para_agendamento(db, cliente_existente=None) -> list:
             or (minusculo.startswith("select cliente_convenios.id \nfrom") and "cliente_convenios.id =" in minusculo)
         ):
             resultado.scalar_one_or_none.return_value = 1
+        elif minusculo.startswith("update slots"):
+            resultado.scalar_one_or_none.return_value = slot.id  # a troca atômica do horário deu certo
         elif primeira_tabela == "slots":
             resultado.scalar_one_or_none.return_value = slot
         elif primeira_tabela == "profissionais":
@@ -284,6 +286,10 @@ def _db_para_agendamento(db, cliente_existente=None) -> list:
 
     db.execute = AsyncMock(side_effect=execute)
     db.refresh = AsyncMock(side_effect=lambda obj: setattr(obj, "id", 99))
+    savepoint = MagicMock()
+    savepoint.__aenter__ = AsyncMock(return_value=None)
+    savepoint.__aexit__ = AsyncMock(return_value=False)
+    db.begin_nested = MagicMock(return_value=savepoint)
     return consultas_cliente
 
 

@@ -21,6 +21,7 @@ from app.models.profissional import Profissional
 from app.models.slot import Slot, SlotStatus
 from app.services.agenda_service import AgendaService
 from app.services.mensageria import enviar_whatsapp, mascarar_telefone, registrar_pendencia
+from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
 
@@ -175,9 +176,8 @@ async def _liberar_slot(db: AsyncSession, slot_id: int | None) -> None:
     if slot_id is None:
         return
     slot = (await db.execute(select(Slot).where(Slot.id == slot_id))).scalar_one_or_none()
-    if slot is not None and slot.status == SlotStatus.RESERVADO:
-        slot.status = SlotStatus.DISPONIVEL
-        slot.reservado_em = None
+    if slot is not None:
+        await tomar_slot(db, slot.id, de=SlotStatus.RESERVADO, para=SlotStatus.DISPONIVEL)
 
 
 async def _expirar_ofertas(db: AsyncSession, agora_utc: datetime, estabelecimento_id: int | None) -> int:
@@ -276,13 +276,18 @@ async def processar_fila(
             )
         ).scalar_one()
 
+        # Guarda o horário antes de avisar: se alguém agendou nesse meio-tempo, não oferecemos o que já foi
+        if not await tomar_slot(
+            db, slot.id, para=SlotStatus.RESERVADO, reservado_em=agora_utc
+        ):
+            usados.add(slot.id)
+            continue
         if not await enviar(cliente.telefone, _texto_oferta(cliente, slot, profissional, especialidade, unidade)):
             log.warning("fila_espera_envio_falhou", fila_id=entrada.id, telefone=mascarar_telefone(cliente.telefone))
+            await tomar_slot(db, slot.id, de=SlotStatus.RESERVADO, para=SlotStatus.DISPONIVEL)
             continue
 
         usados.add(slot.id)
-        slot.status = SlotStatus.RESERVADO
-        slot.reservado_em = agora_utc
         entrada.status = FilaEsperaStatus.NOTIFICADO
         entrada.notificado_em = agora_utc
         entrada.slot_ofertado_id = slot.id
@@ -309,7 +314,8 @@ async def responder_oferta_fila(db: AsyncSession, fila_id: int, mensagem: str) -
     opcao = mensagem.strip().lower().strip(".! ")
     if opcao in ("1", "sim", "confirmar", "confirmo"):
         slot = (await db.execute(select(Slot).where(Slot.id == entrada.slot_ofertado_id))).scalar_one_or_none()
-        if slot is None or slot.status != SlotStatus.RESERVADO:
+        # O horário guardado só vira agendamento se ainda estiver RESERVADO; a troca é atômica
+        if slot is None or not await tomar_slot(db, slot.id, de=SlotStatus.RESERVADO):
             entrada.status = FilaEsperaStatus.AGUARDANDO
             await db.flush()
             return ("Esse horário não está mais disponível. Você continua na lista de espera.", True)
@@ -330,8 +336,6 @@ async def responder_oferta_fila(db: AsyncSession, fila_id: int, mensagem: str) -
             estabelecimento_id=entrada.estabelecimento_id,
         )
         db.add(atendimento)
-        slot.status = SlotStatus.AGENDADO
-        slot.reservado_em = None
         entrada.status = FilaEsperaStatus.AGENDADO
         await db.flush()
         log.info("fila_espera_agendou", fila_id=entrada.id, atendimento_id=atendimento.id)

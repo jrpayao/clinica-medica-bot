@@ -23,6 +23,10 @@ def mock_db():
     result_mock.scalars.return_value.all.return_value = []
     result_mock.scalar_one_or_none.return_value = None
     db.execute = AsyncMock(return_value=result_mock)
+    savepoint = MagicMock()
+    savepoint.__aenter__ = AsyncMock(return_value=None)
+    savepoint.__aexit__ = AsyncMock(return_value=False)
+    db.begin_nested = MagicMock(return_value=savepoint)
     return db
 
 
@@ -63,7 +67,10 @@ async def test_agendar_consulta_sucesso(service, mock_db):
 
     resultado = await service.agendar_consulta(dados, estabelecimento_id=1)
 
-    assert slot_mock.status == SlotStatus.AGENDADO
+    # O horário é tomado por UPDATE condicional (não por atribuição em memória)
+    assert any(
+        str(c.args[0]).lower().startswith("update slots") for c in mock_db.execute.call_args_list
+    )
     mock_db.add.assert_called_once()
 
 

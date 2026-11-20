@@ -2,7 +2,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import structlog
-from sqlalchemy import and_, select, update
+from sqlalchemy import exists, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.models.atendimento import Atendimento, AtendimentoStatus
@@ -11,90 +12,51 @@ from app.workers.celery_app import celery_app
 
 log = structlog.get_logger(__name__)
 
-TIMEOUT_CONFIRMACAO_MINUTOS = 10
+# A fila de espera guarda o horário por 30 minutos (PRAZO_RESPOSTA_MIN) e ela mesma o devolve ao vencer.
+# Esta rotina é a rede de segurança para reservas órfãs, por isso só age bem depois desse prazo.
+RESERVA_MAXIMA_MINUTOS = 35
 
 
-async def _limpar_slots_expirados() -> int:
-    """Libera slots agendados sem confirmacao apos 10 minutos.
+async def _limpar_slots_reservados(
+    db: AsyncSession | None = None,
+    agora: datetime | None = None,
+    estabelecimento_id: int | None = None,
+) -> int:
+    """Devolve à agenda (DISPONIVEL) os slots RESERVADO cuja reserva passou do limite.
 
-    RF: SE o paciente nao confirmar em 10 minutos, liberar slot automaticamente.
+    Só mexe em RESERVADO vencido e sem atendimento ativo: um horário que já tem agendamento nunca é solto.
+    Um único UPDATE condicional, seguro contra corrida com quem estiver aceitando a oferta.
+    `db` e `estabelecimento_id` existem para teste; o job usa sessão própria e roda para todas as unidades.
     """
-    limite = datetime.now(timezone.utc) - timedelta(minutes=TIMEOUT_CONFIRMACAO_MINUTOS)
+    limite = (agora or datetime.now(timezone.utc)) - timedelta(minutes=RESERVA_MAXIMA_MINUTOS)
 
-    async with AsyncSessionLocal() as session:
-        # Buscar consultas AGENDADAS (nao confirmadas) criadas ha mais de 10min
-        result = await session.execute(
-            select(Atendimento).where(
-                and_(
-                    Atendimento.status == AtendimentoStatus.AGENDADA,
-                    Atendimento.created_at < limite,
-                )
-            )
+    comando = (
+        update(Slot)
+        .where(
+            Slot.status == SlotStatus.RESERVADO,
+            Slot.reservado_em < limite,
+            ~exists().where(
+                Atendimento.slot_id == Slot.id,
+                Atendimento.status != AtendimentoStatus.CANCELADA,
+            ),
         )
-        atendimentos_expirados = result.scalars().all()
+        .values(status=SlotStatus.DISPONIVEL, reservado_em=None)
+        .returning(Slot.id)
+        .execution_options(synchronize_session=False)
+    )
+    if estabelecimento_id is not None:
+        comando = comando.where(Slot.estabelecimento_id == estabelecimento_id)
 
-        count = 0
-        for atendimento in atendimentos_expirados:
-            # Cancelar atendimento
-            atendimento.status = AtendimentoStatus.CANCELADA
-            atendimento.observacoes = "Cancelada automaticamente: timeout de confirmacao"
+    if db is not None:
+        liberados = len((await db.execute(comando)).all())
+    else:
+        async with AsyncSessionLocal() as session:
+            liberados = len((await session.execute(comando)).all())
+            await session.commit()
 
-            # Liberar slot
-            await session.execute(
-                update(Slot)
-                .where(Slot.id == atendimento.slot_id)
-                .values(status=SlotStatus.DISPONIVEL)
-            )
-            count += 1
-
-        await session.commit()
-
-        if count > 0:
-            log.info("slots_expirados_liberados", quantidade=count)
-
-        return count
-
-
-@celery_app.task(name="app.workers.slot_cleanup.limpar_slots_expirados")
-def limpar_slots_expirados() -> int:
-    """Task Celery que limpa slots expirados."""
-    return asyncio.run(_limpar_slots_expirados())
-
-
-async def _limpar_slots_reservados() -> int:
-    """Libera slots RESERVADO com mais de 10 minutos sem confirmacao.
-
-    RF: SE o paciente nao confirmar o slot reservado em 10 minutos,
-    slot volta para DISPONIVEL automaticamente.
-    """
-    limite = datetime.now(timezone.utc) - timedelta(minutes=TIMEOUT_CONFIRMACAO_MINUTOS)
-
-    async with AsyncSessionLocal() as session:
-        result = await session.execute(
-            select(Slot).where(
-                and_(
-                    Slot.status == SlotStatus.RESERVADO,
-                    Slot.reservado_em < limite,
-                )
-            )
-        )
-        slots_expirados = result.scalars().all()
-
-        count = 0
-        for slot in slots_expirados:
-            await session.execute(
-                update(Slot)
-                .where(Slot.id == slot.id)
-                .values(status=SlotStatus.DISPONIVEL, reservado_em=None)
-            )
-            count += 1
-
-        await session.commit()
-
-        if count > 0:
-            log.info("slots_reservados_liberados", quantidade=count)
-
-        return count
+    if liberados > 0:
+        log.info("slots_reservados_liberados", quantidade=liberados)
+    return liberados
 
 
 @celery_app.task(name="app.workers.slot_cleanup.limpar_slots_reservados")

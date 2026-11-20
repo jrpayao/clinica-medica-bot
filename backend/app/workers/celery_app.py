@@ -31,6 +31,10 @@ celery_app.conf.update(
     beat_schedule={
         # `limpar_slots_expirados` saiu do agendamento: cancelava todo atendimento AGENDADA com mais
         # de 10 minutos, ou seja, qualquer agendamento ainda não confirmado pela recepção.
+        "slots-reservados": {
+            "task": "app.workers.slot_cleanup.limpar_slots_reservados",
+            "schedule": 180.0,  # a cada 3 minutos: solta reservas órfãs, nunca horário com agendamento
+        },
         "fila-espera": {
             "task": "processar_fila_espera",
             "schedule": 300.0,  # a cada 5 minutos

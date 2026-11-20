@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -57,10 +57,20 @@ class AtendimentoCanal(str, enum.Enum):
 class Atendimento(Base, TimestampMixin):
     __tablename__ = "atendimentos"
 
+    __table_args__ = (
+        # Um unico atendimento ativo por horario (cancelado libera o slot)
+        Index(
+            "uq_atendimentos_slot_ativo", "slot_id", unique=True,
+            postgresql_where=text("status <> 'CANCELADA'"),
+        ),
+    )
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    slot_id: Mapped[int] = mapped_column(ForeignKey("slots.id"), nullable=False)
-    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), nullable=False)
-    profissional_id: Mapped[int] = mapped_column(ForeignKey("profissionais.id"), nullable=False)
+    slot_id: Mapped[int] = mapped_column(ForeignKey("slots.id"), nullable=False, index=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), nullable=False, index=True)
+    profissional_id: Mapped[int] = mapped_column(
+        ForeignKey("profissionais.id"), nullable=False, index=True
+    )
     especialidade_id: Mapped[int] = mapped_column(
         ForeignKey("especialidades.id"), nullable=False
     )

@@ -51,22 +51,16 @@ def test_slot_reservado_em_e_nullable():
 
 
 # ============================================================
-# Worker de limpeza
+# Worker de limpeza (T166: UPDATE condicional; cenarios com banco em tests/integration/test_reserva_atomica.py)
 # ============================================================
 
-async def test_limpar_slots_reservados_libera_expirados():
-    """RF: slots RESERVADO com mais de 10 min devem voltar para DISPONIVEL."""
+async def test_limpar_slots_reservados_usa_um_update_condicional_e_comita():
+    """Um unico UPDATE ... RETURNING solta so RESERVADO vencido e sem atendimento ativo."""
     from app.workers.slot_cleanup import _limpar_slots_reservados
-
-    agora = datetime.now(timezone.utc)
-    slot_expirado = MagicMock(spec=Slot)
-    slot_expirado.id = 1
-    slot_expirado.status = SlotStatus.RESERVADO
-    slot_expirado.reservado_em = agora - timedelta(minutes=11)
 
     mock_session = AsyncMock()
     mock_result = MagicMock()
-    mock_result.scalars.return_value.all.return_value = [slot_expirado]
+    mock_result.all.return_value = [(1,), (2,)]
     mock_session.execute.return_value = mock_result
     mock_session.__aenter__ = AsyncMock(return_value=mock_session)
     mock_session.__aexit__ = AsyncMock(return_value=False)
@@ -74,42 +68,19 @@ async def test_limpar_slots_reservados_libera_expirados():
     with patch("app.workers.slot_cleanup.AsyncSessionLocal", return_value=mock_session):
         count = await _limpar_slots_reservados()
 
-    assert count == 1
-    mock_session.execute.assert_called()
-    mock_session.commit.assert_called_once()
-
-
-async def test_limpar_slots_reservados_nao_libera_dentro_do_prazo():
-    """RF: slots RESERVADO com menos de 10 min não devem ser liberados."""
-    from app.workers.slot_cleanup import _limpar_slots_reservados
-
-    agora = datetime.now(timezone.utc)
-    slot_recente = MagicMock(spec=Slot)
-    slot_recente.id = 2
-    slot_recente.status = SlotStatus.RESERVADO
-    slot_recente.reservado_em = agora - timedelta(minutes=5)
-
-    mock_session = AsyncMock()
-    mock_result = MagicMock()
-    # Query com filtro de tempo correto → retorna lista vazia
-    mock_result.scalars.return_value.all.return_value = []
-    mock_session.execute.return_value = mock_result
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
-
-    with patch("app.workers.slot_cleanup.AsyncSessionLocal", return_value=mock_session):
-        count = await _limpar_slots_reservados()
-
-    assert count == 0
+    assert count == 2
+    mock_session.execute.assert_awaited_once()
+    assert str(mock_session.execute.call_args.args[0]).lower().startswith("update slots")
+    mock_session.commit.assert_awaited_once()
 
 
 async def test_limpar_slots_reservados_retorna_zero_quando_nenhum():
-    """RF: sem slots expirados → retorna 0."""
+    """Sem slots vencidos, devolve 0."""
     from app.workers.slot_cleanup import _limpar_slots_reservados
 
     mock_session = AsyncMock()
     mock_result = MagicMock()
-    mock_result.scalars.return_value.all.return_value = []
+    mock_result.all.return_value = []
     mock_session.execute.return_value = mock_result
     mock_session.__aenter__ = AsyncMock(return_value=mock_session)
     mock_session.__aexit__ = AsyncMock(return_value=False)

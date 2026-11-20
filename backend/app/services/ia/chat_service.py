@@ -17,7 +17,7 @@ from langchain_openai import ChatOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import metricas
-from app.services.agenda_service import AgendaService
+from app.services.agenda_service import AgendaService, SlotIndisponivelError
 from app.services.ia import billing
 from app.services.ia.dados_paciente import localizar_por_nome, mascarar_cpf, normalizar_cpf
 from app.services.ia.resumo_triagem import gerar_resumo_triagem
@@ -1517,6 +1517,14 @@ class ChatService:
                 cliente_id=cliente.id,
                 slot_id=slot_id,
                 token=session_token[:8] + "...",
+            )
+
+        except SlotIndisponivelError:
+            log.info("agendamento_chat_horario_ocupado", slot_id=slot_id, token=session_token[:8] + "...")
+            await self.db.rollback()
+            resposta = (
+                "Esse horário acabou de ser ocupado por outra pessoa. "
+                "Envie uma nova mensagem para recomeçar e ver outros horários disponíveis."
             )
 
         except Exception as e:
