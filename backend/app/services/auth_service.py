@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import secrets
 
 import redis.asyncio as aioredis
@@ -14,11 +16,41 @@ from app.core.security import (
 )
 from app.models.cliente import Cliente
 from app.models.usuario import Usuario
+from app.services import mensageria, sessao_token
+from app.services.ia.limites_chat import contar_na_janela
 
 log = structlog.get_logger(__name__)
 
-SMS_CODE_TTL = 300  # 5 minutos
-SMS_RATE_LIMIT_TTL = 60  # 1 minuto entre envios
+CODIGO_TTL = 300  # 5 minutos
+CODIGO_MAX_TENTATIVAS = 5
+PEDIDOS_POR_JANELA = 3
+PEDIDOS_JANELA = 15 * 60  # 15 minutos
+PREFIXO_SUB_PACIENTE = "cliente:"
+
+MSG_PEDIDO = "Se o CPF estiver cadastrado nesta unidade, enviamos um código por WhatsApp."
+MSG_CODIGO_INVALIDO = "Código inválido ou expirado. Peça um novo código."
+
+
+def hash_codigo(codigo: str, estabelecimento_id: int, cpf: str) -> str:
+    """HMAC do código (chave do servidor + unidade + CPF): o Redis nunca guarda o código em claro."""
+    return hmac.new(
+        settings.secret_key.encode(),
+        f"{estabelecimento_id}:{cpf}:{codigo}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def sub_do_paciente(cliente_id: int) -> str:
+    return f"{PREFIXO_SUB_PACIENTE}{cliente_id}"
+
+
+def cliente_id_do_sub(sub: object) -> int | None:
+    """`cliente:<id>` -> id; qualquer outro formato (inclusive o antigo, com CPF) -> None."""
+    texto = str(sub or "")
+    if not texto.startswith(PREFIXO_SUB_PACIENTE):
+        return None
+    numero = texto[len(PREFIXO_SUB_PACIENTE):]
+    return int(numero) if numero.isdigit() else None
 
 
 class AuthService:
@@ -26,102 +58,93 @@ class AuthService:
         self.db = db
         self.redis = redis
 
-    async def solicitar_codigo_sms(self, cpf: str) -> dict[str, str | int]:
-        """Gera e armazena codigo SMS de 6 digitos no Redis.
+    async def _cliente_da_unidade(self, cpf: str, estabelecimento_id: int) -> Cliente | None:
+        return (
+            await self.db.execute(
+                select(Cliente).where(
+                    Cliente.cpf == cpf,
+                    Cliente.estabelecimento_id == estabelecimento_id,
+                    Cliente.ativo == True,  # noqa: E712
+                )
+            )
+        ).scalar_one_or_none()
 
-        Rate limit: 1 envio por minuto por CPF.
-        TTL do codigo: 5 minutos.
+    async def solicitar_codigo_sms(self, cpf: str, estabelecimento_id: int) -> dict[str, str | int]:
+        """Envia por WhatsApp o código de 6 dígitos ao telefone do cadastro.
+
+        A resposta é a mesma para CPF cadastrado ou não (não revela existência) e nunca traz o
+        código. Limite: 3 pedidos por CPF/unidade a cada 15 minutos, contados também para CPF
+        desconhecido. Não cadastra ninguém: paciente nasce pelo chat ou pela recepção.
         """
-        rate_key = f"sms:rate:{cpf}"
-        code_key = f"sms:code:{cpf}"
-
-        # Verificar rate limit
-        if await self.redis.exists(rate_key):
-            log.warning("sms_rate_limit_atingido", cpf_prefixo=cpf[:3] + "***")
-            raise RateLimitError("Aguarde 1 minuto antes de solicitar novo codigo")
-
-        # Gerar codigo de 6 digitos
-        codigo = f"{secrets.randbelow(1000000):06d}"
-
-        # Armazenar no Redis com TTL
-        await self.redis.set(code_key, codigo, ex=SMS_CODE_TTL)
-        await self.redis.set(rate_key, "1", ex=SMS_RATE_LIMIT_TTL)
-
-        log.info(
-            "sms_codigo_gerado",
-            cpf_prefixo=cpf[:3] + "***",
-            ttl=SMS_CODE_TTL,
+        total = await contar_na_janela(
+            self.redis, f"login:rate:{estabelecimento_id}:{cpf}", PEDIDOS_JANELA
         )
+        if total > PEDIDOS_POR_JANELA:
+            log.warning("login_codigo_limite_atingido", estabelecimento_id=estabelecimento_id)
+            raise RateLimitError("Muitos pedidos de código. Aguarde alguns minutos e tente de novo.")
 
-        # TODO T30: Integrar com Twilio/Evolution API para envio real
-        # Em dev, retorna o codigo para facilitar testes sem SMS real
-        resposta: dict[str, str | int] = {
-            "mensagem": "Codigo SMS enviado com sucesso",
-            "ttl_segundos": SMS_CODE_TTL,
-        }
-        if settings.debug:
-            resposta["dev_codigo"] = codigo
+        resposta: dict[str, str | int] = {"mensagem": MSG_PEDIDO, "ttl_segundos": CODIGO_TTL}
 
+        cliente = await self._cliente_da_unidade(cpf, estabelecimento_id)
+        if cliente is None or mensageria.normalizar_telefone(cliente.telefone) is None:
+            log.info("login_codigo_sem_destinatario", estabelecimento_id=estabelecimento_id)
+            return resposta
+
+        codigo = f"{secrets.randbelow(1000000):06d}"
+        chave = f"login:codigo:{estabelecimento_id}:{cpf}"
+        await self.redis.set(chave, hash_codigo(codigo, estabelecimento_id, cpf), ex=CODIGO_TTL)
+        await self.redis.delete(f"login:tentativas:{estabelecimento_id}:{cpf}")
+
+        enviado = await mensageria.enviar_whatsapp(
+            cliente.telefone,
+            f"Seu código de acesso é {codigo}. Vale por 5 minutos. Não compartilhe com ninguém.",
+        )
+        log.info("login_codigo_enviado", cliente_id=cliente.id, enviado=bool(enviado))
         return resposta
 
-    async def verificar_codigo_sms(self, cpf: str, codigo: str) -> dict[str, str]:
-        """Verifica codigo SMS e retorna tokens JWT.
+    async def verificar_codigo_sms(self, cpf: str, estabelecimento_id: int, codigo: str) -> dict[str, str]:
+        """Confere o código (até 5 tentativas) e devolve os tokens do paciente.
 
-        Se o paciente nao existe, sera criado em T10.
+        CPF desconhecido, código expirado e código errado têm a mesma resposta.
         """
-        code_key = f"sms:code:{cpf}"
+        chave = f"login:codigo:{estabelecimento_id}:{cpf}"
+        chave_tentativas = f"login:tentativas:{estabelecimento_id}:{cpf}"
 
-        codigo_armazenado = await self.redis.get(code_key)
-        if codigo_armazenado is None:
-            log.warning("sms_codigo_expirado", cpf_prefixo=cpf[:3] + "***")
-            raise CodigoInvalidoError("Codigo expirado ou inexistente")
+        esperado = await self.redis.get(chave)
+        if not esperado:
+            log.warning("login_codigo_inexistente", estabelecimento_id=estabelecimento_id)
+            raise CodigoInvalidoError(MSG_CODIGO_INVALIDO)
 
-        if codigo_armazenado != codigo:
-            log.warning("sms_codigo_incorreto", cpf_prefixo=cpf[:3] + "***")
-            raise CodigoInvalidoError("Codigo incorreto")
+        tentativas = await contar_na_janela(self.redis, chave_tentativas, CODIGO_TTL)
+        if tentativas > CODIGO_MAX_TENTATIVAS:
+            await self.redis.delete(chave, chave_tentativas)
+            raise CodigoInvalidoError(MSG_CODIGO_INVALIDO)
 
-        # Remover codigo apos uso
-        await self.redis.delete(code_key)
+        if not hmac.compare_digest(str(esperado), hash_codigo(codigo, estabelecimento_id, cpf)):
+            log.warning("login_codigo_incorreto", estabelecimento_id=estabelecimento_id, tentativa=tentativas)
+            if tentativas >= CODIGO_MAX_TENTATIVAS:
+                await self.redis.delete(chave, chave_tentativas)
+            raise CodigoInvalidoError(MSG_CODIGO_INVALIDO)
 
-        # Buscar cliente — criar automaticamente se não existir (auto-registro)
-        result = await self.db.execute(
-            select(Cliente).where(Cliente.cpf == cpf)
-        )
-        cliente = result.scalar_one_or_none()
+        await self.redis.delete(chave, chave_tentativas)
 
-        if not cliente:
-            from app.models.estabelecimento import EstabelecimentoSaude
-            est_result = await self.db.execute(
-                select(EstabelecimentoSaude.id).order_by(EstabelecimentoSaude.id).limit(1)
-            )
-            est_id = est_result.scalar_one_or_none() or 1
+        cliente = await self._cliente_da_unidade(cpf, estabelecimento_id)
+        if cliente is None:
+            raise CodigoInvalidoError(MSG_CODIGO_INVALIDO)
 
-            cliente = Cliente(
-                cpf=cpf,
-                nome=f"Cliente {cpf[:3]}***",
-                estabelecimento_id=est_id,
-            )
-            from app.services.cliente_service import inserir_ou_reler
-
-            cliente = await inserir_ou_reler(self.db, cliente)
-            await self.db.refresh(cliente)
-            log.info("cliente_auto_registrado", cpf_prefixo=cpf[:3] + "***", estabelecimento_id=est_id)
-
+        sub = sub_do_paciente(cliente.id)
         token_data: dict[str, str | int] = {
-            "sub": cpf,
+            "sub": sub,
             "role": "PACIENTE_EXTERNO",
-            "cliente_id": cliente.id,
             "estabelecimento_id": cliente.estabelecimento_id,
+            "tv": await sessao_token.versao_atual(self.redis, sub),
         }
 
-        access_token = create_access_token(token_data)
-        refresh_token = create_refresh_token(token_data)
-
-        log.info("sms_autenticacao_sucesso", cpf_prefixo=cpf[:3] + "***")
+        log.info("login_paciente_sucesso", cliente_id=cliente.id)
 
         return {
-            "access_token": access_token,
-            "refresh_token": refresh_token,
+            "access_token": create_access_token(token_data),
+            "refresh_token": create_refresh_token(token_data),
             "token_type": "bearer",
         }
 
@@ -141,6 +164,7 @@ class AuthService:
             "email": usuario.email,
             "nome": usuario.nome,
             "role": usuario.role.value,
+            "tv": await sessao_token.versao_atual(self.redis, str(usuario.id)),
         }
 
         if usuario.profissional_id:
@@ -162,25 +186,59 @@ class AuthService:
         }
 
     async def renovar_token(self, refresh_token_str: str) -> dict[str, str]:
-        """Renova access token a partir de um refresh token valido."""
+        """Renova o par de tokens, mas só se o dono continua existindo, ativo e na mesma unidade."""
         payload = verify_token(refresh_token_str)
 
         if payload is None or payload.get("type") != "refresh":
             raise TokenInvalidoError("Refresh token invalido ou expirado")
 
-        # Criar novo par de tokens mantendo os dados originais
+        if await sessao_token.token_revogado(self.redis, payload):
+            raise TokenInvalidoError("Sessao encerrada. Faca login novamente.")
+
+        if payload.get("role") == "PACIENTE_EXTERNO":
+            await self._conferir_paciente(payload)
+        else:
+            await self._conferir_usuario(payload)
+
         token_data = {
             k: v for k, v in payload.items() if k not in ("exp", "type", "iat")
         }
-
-        access_token = create_access_token(token_data)
-        refresh_token = create_refresh_token(token_data)
+        token_data["tv"] = await sessao_token.versao_atual(self.redis, str(payload["sub"]))
 
         return {
-            "access_token": access_token,
-            "refresh_token": refresh_token,
+            "access_token": create_access_token(token_data),
+            "refresh_token": create_refresh_token(token_data),
             "token_type": "bearer",
         }
+
+    async def _conferir_paciente(self, payload: dict) -> None:
+        cliente_id = cliente_id_do_sub(payload.get("sub"))
+        cliente = None
+        if cliente_id is not None:
+            cliente = (
+                await self.db.execute(select(Cliente).where(Cliente.id == cliente_id))
+            ).scalar_one_or_none()
+        if (
+            cliente is None
+            or not cliente.ativo
+            or cliente.estabelecimento_id != payload.get("estabelecimento_id")
+        ):
+            raise TokenInvalidoError("Refresh token invalido ou expirado")
+
+    async def _conferir_usuario(self, payload: dict) -> None:
+        sub = str(payload.get("sub") or "")
+        usuario = None
+        if sub.isdigit():
+            usuario = (
+                await self.db.execute(select(Usuario).where(Usuario.id == int(sub)))
+            ).scalar_one_or_none()
+        if usuario is None or not usuario.ativo or usuario.role.value != payload.get("role"):
+            raise TokenInvalidoError("Refresh token invalido ou expirado")
+        # Equipe da unidade continua na mesma unidade; ADMIN_GLOBAL não tem unidade própria
+        if usuario.estabelecimento_id is not None and usuario.estabelecimento_id != payload.get(
+            "estabelecimento_id"
+        ):
+            raise TokenInvalidoError("Refresh token invalido ou expirado")
 
 
 # Excecoes de dominio

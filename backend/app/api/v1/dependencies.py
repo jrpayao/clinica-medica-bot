@@ -24,9 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import cache
 from app.core.database import get_db
+from app.core.redis import get_redis
 from app.core.security import verify_token
 from app.models.cliente import Cliente
 from app.models.licenca import Licenca, LicencaStatus
+from app.services import sessao_token
+from app.services.auth_service import cliente_id_do_sub
 
 log = structlog.get_logger(__name__)
 
@@ -36,10 +39,12 @@ security_scheme_opcional = HTTPBearer(auto_error=False)
 
 async def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(security_scheme)],
+    redis=Depends(get_redis),
 ) -> dict:
     """Extrai e valida usuario do token JWT.
 
-    Retorna o payload do token com sub, role, e dados adicionais.
+    Retorna o payload do token com sub, role, e dados adicionais. Token de quem foi desativado
+    (versão do token mudou no Redis) deixa de valer na hora.
     """
     payload = verify_token(credentials.credentials)
     if payload is None:
@@ -53,6 +58,13 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Tipo de token invalido",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if await sessao_token.token_revogado(redis, payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessao encerrada. Faca login novamente.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -74,7 +86,6 @@ def require_role(*roles: str):
                 "acesso_negado_role",
                 role_usuario=user_role,
                 roles_requeridos=roles,
-                sub=current_user.get("sub"),
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -100,11 +111,11 @@ async def get_cliente_atual(
 ) -> Cliente:
     """Cliente dono do token do paciente; todas as rotas /paciente/* partem daqui.
 
-    Hoje o token traz o claim assinado `cliente_id` (e `sub` = CPF). É o único ponto que sabe
-    como o token identifica o cliente: mudar a identificação (T168) é mudar só esta função.
-    A unidade também vem do token, então cliente de outra unidade se comporta como inexistente.
+    O token identifica o paciente por `sub` opaco (`cliente:<id>`, nunca o CPF). É o único ponto
+    que sabe como o token identifica o cliente. A unidade também vem do token, então cliente de
+    outra unidade se comporta como inexistente; paciente desativado perde o acesso na hora.
     """
-    cliente_id = current_user.get("cliente_id")
+    cliente_id = cliente_id_do_sub(current_user.get("sub"))
     estabelecimento_id = current_user.get("estabelecimento_id")
     if cliente_id is None or estabelecimento_id is None:
         raise HTTPException(
@@ -114,7 +125,9 @@ async def get_cliente_atual(
     cliente = (
         await db.execute(
             select(Cliente).where(
-                Cliente.id == int(cliente_id), Cliente.estabelecimento_id == int(estabelecimento_id)
+                Cliente.id == cliente_id,
+                Cliente.estabelecimento_id == int(estabelecimento_id),
+                Cliente.ativo == True,  # noqa: E712
             )
         )
     ).scalar_one_or_none()
@@ -184,7 +197,6 @@ async def get_estabelecimento_id(
     log.error(
         "token_sem_estabelecimento_id",
         role=role,
-        sub=current_user.get("sub"),
     )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -260,7 +272,6 @@ async def get_estabelecimento_id_opcional(
     log.error(
         "token_sem_estabelecimento_id",
         role=role,
-        sub=current_user.get("sub"),
     )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

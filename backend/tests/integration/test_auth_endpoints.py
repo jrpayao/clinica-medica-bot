@@ -45,70 +45,15 @@ async def client(mock_redis):
     await engine.dispose()
 
 
-# ============================================================
-# POST /v1/auth/sms/request
-# ============================================================
-
-async def test_sms_request_sucesso(client, mock_redis):
-    """POST /v1/auth/sms/request com CPF valido retorna 200."""
-    response = await client.post(
-        "/v1/auth/sms/request",
-        json={"cpf": "12345678901"},
-    )
-    assert response.status_code == 200
-    data = response.json()
-    assert data["mensagem"] == "Codigo SMS enviado com sucesso"
-    assert data["ttl_segundos"] == 300
-
+# O fluxo de codigo por WhatsApp (pedido, verificacao, limites) e coberto em test_login_paciente.py.
 
 async def test_sms_request_cpf_invalido(client):
     """POST /v1/auth/sms/request com CPF invalido retorna 422."""
     response = await client.post(
         "/v1/auth/sms/request",
-        json={"cpf": "123"},
+        json={"cpf": "123", "estabelecimento_id": 1},
     )
     assert response.status_code == 422
-
-
-async def test_sms_request_rate_limit(client, mock_redis):
-    """POST /v1/auth/sms/request com rate limit retorna 429."""
-    mock_redis.exists.return_value = True
-
-    response = await client.post(
-        "/v1/auth/sms/request",
-        json={"cpf": "12345678901"},
-    )
-    assert response.status_code == 429
-
-
-# ============================================================
-# POST /v1/auth/sms/verify
-# ============================================================
-
-async def test_sms_verify_sucesso(client, mock_redis):
-    """POST /v1/auth/sms/verify com codigo correto retorna tokens."""
-    mock_redis.get.return_value = "123456"
-
-    response = await client.post(
-        "/v1/auth/sms/verify",
-        json={"cpf": "12345678901", "codigo": "123456"},
-    )
-    assert response.status_code == 200
-    data = response.json()
-    assert "access_token" in data
-    assert "refresh_token" in data
-    assert data["token_type"] == "bearer"
-
-
-async def test_sms_verify_codigo_errado(client, mock_redis):
-    """POST /v1/auth/sms/verify com codigo errado retorna 401."""
-    mock_redis.get.return_value = "654321"
-
-    response = await client.post(
-        "/v1/auth/sms/verify",
-        json={"cpf": "12345678901", "codigo": "123456"},
-    )
-    assert response.status_code == 401
 
 
 # ============================================================
@@ -128,18 +73,15 @@ async def test_login_email_inexistente(client):
 # POST /v1/auth/refresh
 # ============================================================
 
-async def test_refresh_token_sucesso(client):
-    """POST /v1/auth/refresh com refresh valido retorna novos tokens."""
-    refresh = create_refresh_token({"sub": "1", "role": "ADMIN"})
+async def test_refresh_token_de_usuario_inexistente_e_recusado(client):
+    """POST /v1/auth/refresh com refresh de usuario que nao existe retorna 401."""
+    refresh = create_refresh_token({"sub": "99999999", "role": "RECEPCIONISTA"})
 
     response = await client.post(
         "/v1/auth/refresh",
         json={"refresh_token": refresh},
     )
-    assert response.status_code == 200
-    data = response.json()
-    assert "access_token" in data
-    assert "refresh_token" in data
+    assert response.status_code == 401
 
 
 async def test_refresh_token_invalido(client):
@@ -153,7 +95,7 @@ async def test_refresh_token_invalido(client):
 
 async def test_refresh_com_access_token_falha(client):
     """Seguranca: access token nao aceito como refresh."""
-    access = create_access_token({"sub": "1", "role": "ADMIN"})
+    access = create_access_token({"sub": "1", "role": "RECEPCIONISTA"})
 
     response = await client.post(
         "/v1/auth/refresh",

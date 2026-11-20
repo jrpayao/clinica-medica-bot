@@ -7,6 +7,7 @@ class SMSRequestSchema(BaseModel):
     """Solicitacao de codigo SMS para autenticacao de paciente."""
 
     cpf: str = Field(..., description="CPF com 11 digitos numericos")
+    estabelecimento_id: int = Field(..., gt=0, description="Unidade em que o paciente e cadastrado")
 
     @field_validator("cpf")
     @classmethod
@@ -21,6 +22,7 @@ class SMSVerifySchema(BaseModel):
     """Verificacao do codigo SMS recebido."""
 
     cpf: str = Field(..., description="CPF com 11 digitos numericos")
+    estabelecimento_id: int = Field(..., gt=0, description="Unidade em que o paciente e cadastrado")
     codigo: str = Field(..., min_length=6, max_length=6, description="Codigo SMS de 6 digitos")
 
     @field_validator("cpf")
@@ -65,4 +67,3 @@ class SMSResponse(BaseModel):
 
     mensagem: str
     ttl_segundos: int = 300
-    dev_codigo: str | None = None  # exposto apenas em DEBUG=true

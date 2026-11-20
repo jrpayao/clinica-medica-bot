@@ -73,7 +73,10 @@ def cabecalho(est: EstabelecimentoSaude, role: str = "ADMIN_ESTABELECIMENTO", **
     """Authorization de um usuario da unidade, para chamadas HTTP nos testes."""
     from app.core.security import create_access_token
 
-    token = create_access_token({"sub": "1", "role": role, "estabelecimento_id": est.id, **extras})
+    claims = {"sub": "1", "role": role, "estabelecimento_id": est.id, **extras}
+    if role == "PACIENTE_EXTERNO" and "cliente_id" in claims:
+        claims["sub"] = f"cliente:{claims.pop('cliente_id')}"  # identidade opaca do paciente (T168)
+    token = create_access_token(claims)
     return {"Authorization": f"Bearer {token}"}
 
 

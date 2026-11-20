@@ -108,3 +108,17 @@ def _cache_em_memoria(monkeypatch):
     redis = RedisFalso()
     monkeypatch.setattr("app.core.cache._cliente", lambda: redis)
     return redis
+
+
+@pytest.fixture(autouse=True)
+def _redis_de_acesso_em_memoria():
+    """O Redis da checagem de revogação de token (get_redis) é em memória: nada do Redis de desenvolvimento
+    vaza entre testes (versões de token) e não há conexão de outro event loop."""
+    from app.core.redis import get_redis
+    from app.main import app
+    from tests.fabrica import RedisFalso
+
+    falso = RedisFalso()
+    app.dependency_overrides[get_redis] = lambda: falso
+    yield falso
+    app.dependency_overrides.pop(get_redis, None)

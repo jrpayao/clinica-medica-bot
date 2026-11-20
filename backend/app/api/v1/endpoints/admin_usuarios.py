@@ -19,10 +19,12 @@ from app.api.v1.dependencies import (
     require_role,
 )
 from app.core.database import get_db
+from app.core.redis import get_redis
 from app.core.security import hash_password
 from app.models.estabelecimento import EstabelecimentoSaude
 from app.models.profissional_estabelecimento import ProfissionalEstabelecimento
 from app.models.usuario import Usuario, UsuarioRole
+from app.services.sessao_token import invalidar_tokens
 
 log = structlog.get_logger(__name__)
 
@@ -231,6 +233,7 @@ async def atualizar_usuario(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_role("ADMIN_ESTABELECIMENTO")),
     estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
+    redis=Depends(get_redis),
 ) -> UsuarioResponse:
     """Atualiza nome e/ou status ativo de um usuário do estabelecimento.
 
@@ -263,6 +266,10 @@ async def atualizar_usuario(
 
     await db.commit()
     await db.refresh(usuario)
+
+    if dados.ativo is False:
+        # Desativação vale na hora: os tokens já emitidos (access e refresh) deixam de funcionar
+        await invalidar_tokens(redis, str(usuario.id))
 
     log.info(
         "usuario_interno_atualizado",

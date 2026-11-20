@@ -170,6 +170,7 @@ async def selecionar_estabelecimento(
         "email": current_user.get("email"),
         "role": "ADMIN_GLOBAL",
         "estabelecimento_id": dados.estabelecimento_id,
+        "tv": current_user.get("tv", 0),
     }
     access_token = create_access_token(token_data)
 
@@ -228,6 +229,7 @@ async def voltar_modo_global(
         "sub": current_user["sub"],
         "email": current_user.get("email"),
         "role": "ADMIN_GLOBAL",
+        "tv": current_user.get("tv", 0),
         # estabelecimento_id intencionalmente ausente
     }
     access_token = create_access_token(token_data)

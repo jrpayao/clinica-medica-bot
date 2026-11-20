@@ -37,15 +37,15 @@ def get_auth_service(
     "/sms/request",
     response_model=SMSResponse,
     status_code=status.HTTP_200_OK,
-    summary="Solicitar codigo SMS",
+    summary="Pedir codigo de acesso por WhatsApp",
 )
 async def solicitar_sms(
     dados: SMSRequestSchema,
     service: AuthService = Depends(get_auth_service),
 ) -> SMSResponse:
-    """Envia codigo SMS de 6 digitos para o CPF informado. Rate limit: 1/min."""
+    """Envia o codigo de 6 digitos ao WhatsApp cadastrado. Resposta igual para CPF desconhecido; 3 pedidos/15 min."""
     try:
-        resultado = await service.solicitar_codigo_sms(dados.cpf)
+        resultado = await service.solicitar_codigo_sms(dados.cpf, dados.estabelecimento_id)
         return SMSResponse(**resultado)
     except RateLimitError as e:
         raise HTTPException(
@@ -58,16 +58,15 @@ async def solicitar_sms(
     "/sms/verify",
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
-    summary="Verificar codigo SMS",
+    summary="Verificar codigo de acesso",
 )
 async def verificar_sms(
     dados: SMSVerifySchema,
     service: AuthService = Depends(get_auth_service),
 ) -> TokenResponse:
-    """Verifica codigo SMS e retorna tokens JWT."""
+    """Verifica o codigo (ate 5 tentativas) e retorna tokens JWT do paciente."""
     try:
-        resultado = await service.verificar_codigo_sms(dados.cpf, dados.codigo)
-        await service.db.commit()
+        resultado = await service.verificar_codigo_sms(dados.cpf, dados.estabelecimento_id, dados.codigo)
         return TokenResponse(**resultado)
     except CodigoInvalidoError as e:
         raise HTTPException(

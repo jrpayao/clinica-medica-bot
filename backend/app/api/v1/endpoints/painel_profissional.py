@@ -141,6 +141,7 @@ async def selecionar_unidade(
         "role": PERFIL,
         "profissional_id": profissional_id,
         "estabelecimento_id": dados.estabelecimento_id,
+        "tv": usuario.get("tv", 0),
     })
     log.info("profissional_trocou_unidade", sub=usuario["sub"], estabelecimento_id=dados.estabelecimento_id)
     return {"access_token": token, "token_type": "bearer", "estabelecimento_id": dados.estabelecimento_id}
