@@ -13,6 +13,7 @@ Cobre:
 import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
+from tests.fabrica import com_pipeline
 
 import pytest
 
@@ -36,7 +37,7 @@ _SLOT_TEMP = {
 def _servico() -> ChatService:
     db = AsyncMock()
     db.add = MagicMock()
-    redis = AsyncMock()
+    redis = com_pipeline(AsyncMock())
     return ChatService(db=db, redis=redis)
 
 
