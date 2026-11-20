@@ -1,11 +1,43 @@
 import structlog
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cliente import Cliente
 from app.schemas.cliente import ClienteCreate, ClienteUpdate
 
 log = structlog.get_logger(__name__)
+
+INDICE_CPF_UNIDADE = "uq_clientes_cpf_estabelecimento"
+
+
+class ClienteCpfDuplicadoError(Exception):
+    """Já existe cliente com este CPF na unidade."""
+
+
+async def inserir_ou_reler(db: AsyncSession, cliente: Cliente) -> Cliente:
+    """Insere o cliente; se outro pedido cadastrou o mesmo CPF na unidade antes, devolve o já existente.
+
+    O INSERT roda num savepoint, então a perda da corrida não derruba a sessão. Outros erros de
+    integridade sobem normalmente.
+    """
+    try:
+        async with db.begin_nested():
+            db.add(cliente)
+            await db.flush()
+        return cliente
+    except IntegrityError as erro:
+        if INDICE_CPF_UNIDADE not in str(erro.orig):
+            raise
+    existente = (
+        await db.execute(
+            select(Cliente).where(
+                Cliente.cpf == cliente.cpf, Cliente.estabelecimento_id == cliente.estabelecimento_id
+            )
+        )
+    ).scalar_one()
+    log.info("cliente_cpf_corrida_reaproveitado", id=existente.id)
+    return existente
 
 
 class ClienteService:
@@ -58,11 +90,19 @@ class ClienteService:
         estabelecimento_id: int,
     ) -> Cliente:
         """Cria novo cliente no estabelecimento."""
+        if await self.buscar_por_cpf(dados.cpf, estabelecimento_id) is not None:
+            raise ClienteCpfDuplicadoError("CPF já cadastrado nesta unidade")
         data = dados.model_dump()
         data["estabelecimento_id"] = estabelecimento_id
         cliente = Cliente(**data)
-        self.db.add(cliente)
-        await self.db.flush()
+        try:
+            async with self.db.begin_nested():
+                self.db.add(cliente)
+                await self.db.flush()
+        except IntegrityError as erro:
+            if INDICE_CPF_UNIDADE not in str(erro.orig):
+                raise
+            raise ClienteCpfDuplicadoError("CPF já cadastrado nesta unidade") from None
         await self.db.refresh(cliente)
         log.info(
             "cliente_criado",

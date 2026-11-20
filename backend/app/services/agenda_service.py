@@ -127,8 +127,10 @@ class AgendaService:
                     raise ocupado
                 self.db.add(atendimento)
                 await self.db.flush()
-        except IntegrityError:
+        except IntegrityError as erro:
             # Cinto e suspensório: índice único parcial em atendimentos(slot_id) para atendimentos ativos
+            if "uq_atendimentos_slot_ativo" not in str(erro.orig):
+                raise
             raise ocupado from None
         await self.db.refresh(atendimento)
         if online:

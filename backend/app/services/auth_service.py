@@ -101,8 +101,9 @@ class AuthService:
                 nome=f"Cliente {cpf[:3]}***",
                 estabelecimento_id=est_id,
             )
-            self.db.add(cliente)
-            await self.db.flush()
+            from app.services.cliente_service import inserir_ou_reler
+
+            cliente = await inserir_ou_reler(self.db, cliente)
             await self.db.refresh(cliente)
             log.info("cliente_auto_registrado", cpf_prefixo=cpf[:3] + "***", estabelecimento_id=est_id)
 

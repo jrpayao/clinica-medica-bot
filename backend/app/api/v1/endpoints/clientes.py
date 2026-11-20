@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.dependencies import get_current_user, require_estabelecimento, require_role, require_staff
 from app.core.database import get_db
 from app.schemas.cliente import ClienteCreate, ClienteOut, ClienteUpdate
-from app.services.cliente_service import ClienteService
+from app.services.cliente_service import ClienteCpfDuplicadoError, ClienteService
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
 
@@ -69,7 +69,10 @@ async def criar_cliente(
 ) -> ClienteOut:
     """Criar cliente. Requer token com estabelecimento_id (ex: via chat token)."""
     service = ClienteService(db)
-    return await service.criar(dados, estabelecimento_id)
+    try:
+        return await service.criar(dados, estabelecimento_id)
+    except ClienteCpfDuplicadoError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @router.patch(

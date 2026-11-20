@@ -288,6 +288,10 @@ class TestCriarAgendamento:
         db.refresh = AsyncMock(side_effect=lambda obj: setattr(obj, "id", 99))
         db.commit = AsyncMock()
         db.rollback = AsyncMock()
+        savepoint = MagicMock()
+        savepoint.__aenter__ = AsyncMock(return_value=None)
+        savepoint.__aexit__ = AsyncMock(return_value=False)
+        db.begin_nested = MagicMock(return_value=savepoint)
 
     async def test_confirmacao_sim_retorna_estado_finalizado(self):
         """'Sim' em CONFIRMANDO deve retornar estado FINALIZADO."""

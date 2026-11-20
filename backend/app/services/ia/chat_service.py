@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import metricas
 from app.services.agenda_service import AgendaService, SlotIndisponivelError
+from app.services.cliente_service import inserir_ou_reler
 from app.services.ia import billing
 from app.services.ia.dados_paciente import localizar_por_nome, mascarar_cpf, normalizar_cpf
 from app.services.ia.resumo_triagem import gerar_resumo_triagem
@@ -1011,8 +1012,7 @@ class ChatService:
                     ),
                     estabelecimento_id=estabelecimento_id,
                 )
-                self.db.add(cliente)
-                await self.db.flush()
+                cliente = await inserir_ou_reler(self.db, cliente)
             else:
                 cliente.telefone = dados.get("telefone") or cliente.telefone
             await FilaEsperaService(self.db).entrar_sem_duplicar(
@@ -1401,8 +1401,7 @@ class ChatService:
                     ),
                     estabelecimento_id=estabelecimento_id,
                 )
-                self.db.add(cliente)
-                await self.db.flush()
+                cliente = await inserir_ou_reler(self.db, cliente)
                 await self.db.refresh(cliente)
             else:
                 # Completar contato que faltava no cadastro

@@ -364,3 +364,72 @@ def test_limpeza_de_reservas_esta_agendada_e_a_que_cancelava_agendamentos_nao_ex
     tarefas = {item["task"] for item in celery_app.conf.beat_schedule.values()}
     assert "app.workers.slot_cleanup.limpar_slots_reservados" in tarefas
     assert not any("limpar_slots_expirados" in nome for nome in celery_app.tasks)
+
+
+# ---------------------------------------------------------------- CPF duplicado (T166, rodada de correção 1)
+
+
+async def test_cadastrar_cpf_ja_existente_na_unidade_devolve_409_sem_vazar_dados(db_session, async_client):
+    est = await criar_estabelecimento(db_session)
+    existente = await criar_cliente(db_session, est, nome="Maria Existente")
+
+    resposta = await async_client.post(
+        "/v1/clientes/", json={"cpf": existente.cpf, "nome": "Outra Pessoa"}, headers=cabecalho(est)
+    )
+
+    assert resposta.status_code == 409
+    assert resposta.json()["detail"] == "CPF já cadastrado nesta unidade"
+    assert "Maria" not in resposta.text and str(existente.id) not in resposta.text
+
+
+async def test_mesmo_cpf_em_outra_unidade_continua_podendo_cadastrar(db_session, async_client):
+    est = await criar_estabelecimento(db_session)
+    outra = await criar_estabelecimento(db_session)
+    existente = await criar_cliente(db_session, est)
+
+    resposta = await async_client.post(
+        "/v1/clientes/", json={"cpf": existente.cpf, "nome": "Mesma Pessoa"}, headers=cabecalho(outra)
+    )
+
+    assert resposta.status_code == 201
+
+
+async def test_corrida_no_cadastro_vira_409_pelo_indice(db_session):
+    """A checagem prévia não viu o outro pedido: o índice único barra e o serviço traduz para o erro de CPF."""
+    from unittest.mock import patch
+
+    from app.schemas.cliente import ClienteCreate
+    from app.services.cliente_service import ClienteCpfDuplicadoError, ClienteService
+
+    est = await criar_estabelecimento(db_session)
+    existente = await criar_cliente(db_session, est)
+
+    with patch.object(ClienteService, "buscar_por_cpf", AsyncMock(return_value=None)):
+        with pytest.raises(ClienteCpfDuplicadoError):
+            await ClienteService(db_session).criar(ClienteCreate(cpf=existente.cpf, nome="Corrida"), est.id)
+    # a sessão continua utilizável depois do savepoint desfeito
+    assert (await db_session.execute(select(func.count()).select_from(Cliente))).scalar_one() >= 1
+
+
+async def test_inserir_ou_reler_devolve_o_cliente_que_ganhou_a_corrida(db_session):
+    from app.services.cliente_service import inserir_ou_reler
+
+    est = await criar_estabelecimento(db_session)
+    vencedor = await criar_cliente(db_session, est)
+    perdedor = Cliente(cpf=vencedor.cpf, nome="Perdedor", estabelecimento_id=est.id)
+
+    resultado = await inserir_ou_reler(db_session, perdedor)
+
+    assert resultado.id == vencedor.id
+
+
+async def test_integrity_error_de_outro_indice_no_agendamento_nao_vira_horario_ocupado(db_session):
+    """Só o índice do slot vira horário ocupado; outro erro de integridade sobe como erro de verdade."""
+    from unittest.mock import patch
+
+    est, esp, prof, cliente, slot = await _cenario(db_session)
+    erro = IntegrityError("insert", {}, Exception("violates constraint outro_indice"))
+
+    with patch("app.services.agenda_service.tomar_slot", AsyncMock(side_effect=erro)):
+        with pytest.raises(IntegrityError):
+            await AgendaService(db_session).agendar_consulta(_pedido(slot, cliente, prof, esp), est.id)
