@@ -256,3 +256,28 @@ async def test_pendencias_listam_quem_precisa_de_contato_e_somem_ao_resolver(db_
     assert await resolver_pendencia(db_session, oferta.id, outra_unidade.id) is False
     assert await resolver_pendencia(db_session, oferta.id, est.id) is True
     assert await listar_pendencias(db_session, est.id) == []
+
+
+async def test_reagendamento_online_mantem_modalidade_e_cria_a_sala(db_session):
+    from app.models.teleconsulta import Modalidade, Teleconsulta
+
+    est, prof, paciente, slot, atendimento, livres = await _agendado(db_session)
+    atendimento.modalidade = Modalidade.ONLINE
+    for livre in livres:
+        livre.aceita_online = True
+    await db_session.flush()
+    await _cancelar(db_session, atendimento, MotivoCancelamento.ESTABELECIMENTO)
+    oferta = await _oferta_de(db_session, atendimento)
+
+    from unittest.mock import AsyncMock, patch
+
+    with patch("app.services.telemedicina_service.enviar_link", new=AsyncMock(return_value=True)) as enviar:
+        await responder_reagendamento(db_session, oferta.id, "1", avisar=Caixa())
+    enviar.assert_awaited_once()
+
+    novo = (await db_session.execute(select(Atendimento).where(Atendimento.slot_id == livres[0].id))).scalar_one()
+    assert novo.modalidade == Modalidade.ONLINE
+    sala = (
+        await db_session.execute(select(Teleconsulta).where(Teleconsulta.atendimento_id == novo.id))
+    ).scalar_one_or_none()
+    assert sala is not None

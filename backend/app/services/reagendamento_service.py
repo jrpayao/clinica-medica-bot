@@ -22,6 +22,7 @@ from app.models.reagendamento import (
     ReagendamentoStatus,
 )
 from app.models.slot import Slot, SlotStatus
+from app.models.teleconsulta import Modalidade
 from app.services.agenda_service import AgendaService
 from app.services.mensageria import enviar_whatsapp, instancia_da_unidade, notificar_recepcao, registrar_pendencia
 from app.services.slot_reserva import tomar_slot
@@ -180,6 +181,17 @@ async def oferecer_reagendamento(
     return oferta
 
 
+async def _enviar_link_da_sala(db: AsyncSession, atendimento: Atendimento) -> bool:
+    """Manda o link da teleconsulta ao paciente; falha de envio não desfaz o reagendamento."""
+    from app.services import telemedicina_service as tele
+
+    try:
+        return await tele.enviar_link(db, atendimento)
+    except Exception as erro:
+        log.warning("reagendamento_link_falhou", atendimento_id=atendimento.id, erro=type(erro).__name__)
+        return False
+
+
 async def responder_reagendamento(
     db: AsyncSession, oferta_id: int, mensagem: str, avisar=notificar_recepcao
 ) -> tuple[str, bool]:
@@ -225,6 +237,7 @@ async def responder_reagendamento(
             False,
         )
 
+    link_enviado = False
     original = (
         await db.execute(select(Atendimento).where(Atendimento.id == oferta.atendimento_id))
     ).scalar_one()
@@ -233,8 +246,11 @@ async def responder_reagendamento(
     ).scalar_one()
     # Quota mensal: sem checagem aqui de propósito. O reagendamento é líquido zero — o atendimento
     # original já foi cancelado (e cancelado não conta na quota) quando a oferta foi criada.
+    # A modalidade acompanha o original; se o novo horário não atende online, volta a presencial
+    online = original.modalidade == Modalidade.ONLINE and slot.aceita_online
     novo = Atendimento(
         slot_id=slot.id,
+        modalidade=Modalidade.ONLINE if online else Modalidade.PRESENCIAL,
         cliente_id=original.cliente_id,
         profissional_id=slot.profissional_id,
         especialidade_id=especialidade_id,
@@ -248,14 +264,23 @@ async def responder_reagendamento(
     )
     db.add(novo)
     await db.flush()
+    if online:
+        from app.services.telemedicina_service import criar_teleconsulta
+
+        await criar_teleconsulta(db, novo)
+        link_enviado = await _enviar_link_da_sala(db, novo)
     oferta.status = ReagendamentoStatus.ACEITA
     oferta.novo_atendimento_id = novo.id
     oferta.respondido_em = datetime.now(timezone.utc)
     await db.flush()
-    log.info("reagendamento_aceito", oferta_id=oferta.id, atendimento_id=novo.id)
+    log.info("reagendamento_aceito", oferta_id=oferta.id, atendimento_id=novo.id, online=online)
+    aviso_modalidade = (
+        (" A consulta continua online; enviamos o link da sala." if link_enviado else " A consulta continua online; a recepção envia o link da sala.") if online
+        else " Atenção: este horário é presencial." if original.modalidade == Modalidade.ONLINE else ""
+    )
     return (
         f"Remarcação confirmada para {slot.data.strftime('%d/%m/%Y')} às "
-        f"{slot.hora_inicio.strftime('%H:%M')}. Protocolo PROTO-{novo.id:06d}. Obrigado pela compreensão!",
+        f"{slot.hora_inicio.strftime('%H:%M')}. Protocolo PROTO-{novo.id:06d}.{aviso_modalidade} Obrigado pela compreensão!",
         True,
     )
 
