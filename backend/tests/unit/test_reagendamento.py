@@ -120,7 +120,9 @@ async def test_cancelamento_pela_unidade_envia_tres_opcoes_numeradas(db_session)
     assert all(f"{n} - " in texto for n in (1, 2, 3))
     assert "4 - " not in texto
     assert "0" in texto
-    assert await obter_pendencia(redis, paciente.telefone) == {"tipo": "reagendamento", "oferta_id": oferta.id}
+    assert await obter_pendencia(redis, paciente.telefone) == {
+        "tipo": "reagendamento", "oferta_id": oferta.id, "estabelecimento_id": oferta.estabelecimento_id,
+    }
 
 
 async def test_sem_horario_livre_avisa_a_recepcao(db_session):

@@ -292,7 +292,7 @@ async def processar_fila(
         entrada.notificado_em = agora_utc
         entrada.slot_ofertado_id = slot.id
         await registrar_pendencia(
-            redis, cliente.telefone, {"tipo": "fila", "fila_id": entrada.id}, ttl=PRAZO_RESPOSTA_MIN * 60
+            redis, cliente.telefone, {"tipo": "fila", "fila_id": entrada.id, "estabelecimento_id": entrada.estabelecimento_id}, ttl=PRAZO_RESPOSTA_MIN * 60
         )
         notificados += 1
         log.info("fila_espera_oferta_enviada", fila_id=entrada.id, slot_id=slot.id)

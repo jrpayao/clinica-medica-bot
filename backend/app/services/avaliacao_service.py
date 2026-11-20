@@ -109,7 +109,7 @@ async def solicitar_avaliacoes(
         atendimento.avaliacao_solicitada_em = agora_utc
         await registrar_pendencia(
             redis, cliente.telefone,
-            {"tipo": "avaliacao", "atendimento_id": atendimento.id},
+            {"tipo": "avaliacao", "atendimento_id": atendimento.id, "estabelecimento_id": atendimento.estabelecimento_id},
             ttl=JANELA_H * 3600,
         )
         enviados += 1

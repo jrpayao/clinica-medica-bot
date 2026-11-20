@@ -142,9 +142,9 @@ async def test_whatsapp_pendente_ideacao_suicida_recebe_cvv_188():
     from app.services.whatsapp_respostas import tratar_resposta_pendente
 
     with patch("app.services.whatsapp_respostas.obter_pendencia", AsyncMock(return_value={"tipo": "fila"})):
-        r = await tratar_resposta_pendente(AsyncMock(), AsyncMock(), "5511", "quero me matar")
+        r = await tratar_resposta_pendente(AsyncMock(), AsyncMock(), "5511", "quero me matar", 1)
         assert "188" in r and "192" in r
-        r = await tratar_resposta_pendente(AsyncMock(), AsyncMock(), "5511", "dor forte no peito")
+        r = await tratar_resposta_pendente(AsyncMock(), AsyncMock(), "5511", "dor forte no peito", 1)
         assert "192" in r and "188" not in r
 
 

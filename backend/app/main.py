@@ -10,6 +10,7 @@ from app.api.v1.router import api_router
 from app.core import erros, metricas
 from app.core.config import settings
 from app.core.logging import setup_logging
+from app.services.whatsapp.factory import get_whatsapp_provider
 
 log = structlog.get_logger(__name__)
 
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Startup e shutdown do app — NUNCA usar @app.on_event (deprecated)."""
     setup_logging(debug=settings.debug)
     log.info("medbot_api_starting", debug=settings.debug)
+    get_whatsapp_provider()  # WHATSAPP_PROVIDER inválido derruba o startup
     await validar_modelos_ollama()
     yield
     log.info("medbot_api_shutting_down")

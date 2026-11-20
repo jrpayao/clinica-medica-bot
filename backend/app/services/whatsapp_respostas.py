@@ -17,16 +17,24 @@ from app.services.reagendamento_service import responder_reagendamento
 log = structlog.get_logger(__name__)
 
 
-async def tratar_resposta_pendente(db: AsyncSession, redis, telefone: str, mensagem: str) -> str | None:
-    """Devolve o texto a enviar ao cliente, ou None se não havia pergunta em aberto para o número."""
+async def tratar_resposta_pendente(
+    db: AsyncSession, redis, telefone: str, mensagem: str, estabelecimento_id: int
+) -> str | None:
+    """Devolve o texto a enviar ao cliente, ou None se não havia pergunta em aberto para o número.
+
+    A pergunta só vale para a unidade que a fez: o número é a identidade no WhatsApp, a unidade é o escopo.
+    """
     pendencia = await obter_pendencia(redis, telefone)
     if not pendencia:
         return None
-
     # Regra de ouro do chat vale aqui também: emergência vem antes de qualquer fluxo
     categoria = classificar_emergencia(mensagem)
     if categoria:
         return mensagem_da_emergencia(categoria)
+
+    if pendencia.get("estabelecimento_id") != estabelecimento_id:
+        log.info("whatsapp_pendencia_de_outra_unidade", unidade=estabelecimento_id)
+        return None
 
     tipo = pendencia.get("tipo")
     log.info("whatsapp_resposta_pendente", tipo=tipo)
@@ -38,6 +46,7 @@ async def tratar_resposta_pendente(db: AsyncSession, redis, telefone: str, mensa
     elif tipo == "avaliacao":
         texto, proxima = await registrar_nota(db, pendencia["atendimento_id"], mensagem)
         if isinstance(proxima, dict):
+            proxima["estabelecimento_id"] = estabelecimento_id
             await registrar_pendencia(redis, telefone, proxima, ttl=PRAZO_COMENTARIO_S)
             return texto
         encerrada = proxima != "manter"

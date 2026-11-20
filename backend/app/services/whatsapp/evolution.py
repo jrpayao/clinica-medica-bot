@@ -11,8 +11,8 @@ log = structlog.get_logger(__name__)
 class EvolutionProvider:
     """Provedor WhatsApp baseado na Evolution API (self-hosted)."""
 
-    async def enviar_mensagem(self, telefone: str, mensagem: str) -> bool:
-        url = f"{settings.evolution_api_url}/message/sendText/{settings.whatsapp_instance}"
+    async def enviar_mensagem(self, telefone: str, mensagem: str, instancia: str | None = None) -> bool:
+        url = f"{settings.evolution_api_url}/message/sendText/{instancia or settings.whatsapp_instance}"
         headers = {
             "Content-Type": "application/json",
             "apikey": settings.evolution_api_key,

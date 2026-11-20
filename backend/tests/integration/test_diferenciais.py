@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.models.atendimento import Atendimento, AtendimentoCanal, AtendimentoStatus, MotivoCancelamento
 from app.models.atendimento_historico import AtendimentoStatusHistorico
 from app.models.avaliacao import Avaliacao
@@ -186,13 +187,13 @@ async def test_sem_horario_o_paciente_entra_na_fila_e_agenda_pelo_whatsapp_quand
     assert "Abriu um horário" in whatsapp.textos[0]
 
     # o WhatsApp entrega o número sem o nono dígito: a resposta precisa ser reconhecida mesmo assim
-    resposta = await tratar_resposta_pendente(db_session, redis, "551177776666", "1")
+    resposta = await tratar_resposta_pendente(db_session, redis, "551177776666", "1", est.id)
 
     assert "confirmado" in resposta.lower()
     atendimento = (await db_session.execute(select(Atendimento).where(Atendimento.slot_id == vaga.id))).scalar_one()
     assert atendimento.cliente_id == entrada.cliente_id
     assert entrada.status == FilaEsperaStatus.AGENDADO
-    assert await tratar_resposta_pendente(db_session, redis, "551177776666", "1") is None
+    assert await tratar_resposta_pendente(db_session, redis, "551177776666", "1", est.id) is None
 
 
 async def test_recusar_a_lista_de_espera_encerra_sem_cadastrar_ninguem(db_session):
@@ -231,7 +232,7 @@ async def test_cancelamento_pelo_profissional_e_remarcado_pelo_whatsapp(db_sessi
     numero, texto = whatsapp.await_args.args
     assert numero == "5511955554444" and "1 - " in texto
 
-    confirmacao = await tratar_resposta_pendente(db_session, redis, "5511955554444", "1")
+    confirmacao = await tratar_resposta_pendente(db_session, redis, "5511955554444", "1", est.id)
 
     assert "Remarcação confirmada" in confirmacao
     remarcado = (
@@ -279,8 +280,8 @@ async def test_avaliacao_respondida_no_whatsapp_aparece_no_nps_e_nos_relatorios_
 
     await nas_unidades_do_teste(solicitar_avaliacoes, db_session, redis, agora_utc=agora, enviar=whatsapp)
     assert "nota de 1 a 5" in whatsapp.textos[0]
-    pedido_de_comentario = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "5")
-    agradecimento = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "Fui muito bem atendido")
+    pedido_de_comentario = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "5", est.id)
+    agradecimento = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "Fui muito bem atendido", est.id)
 
     assert "pular" in pedido_de_comentario
     assert "Obrigado" in agradecimento
@@ -380,8 +381,13 @@ async def test_troca_de_provedor_de_whatsapp_nao_muda_o_fluxo(db_session, nome, 
     assert "Temos estes horários" in envio.await_args.args[1]
 
 
-async def test_webhook_entrega_a_resposta_ao_fluxo_pendente_e_responde_pelo_provedor(db_session, async_client):
+async def test_webhook_entrega_a_resposta_ao_fluxo_pendente_e_responde_pelo_provedor(
+    db_session, async_client, monkeypatch
+):
+    monkeypatch.setattr(settings, "whatsapp_webhook_token", "segredo-de-teste")
     est, esp, prof, slot = await _unidade(db_session)
+    est.whatsapp_instance = f"inst-{est.id}"
+    await db_session.flush()
     cliente = await criar_cliente(db_session, est, telefone="11922221111")
     from app.services.fila_espera_service import FilaEsperaService
 
@@ -390,6 +396,7 @@ async def test_webhook_entrega_a_resposta_ao_fluxo_pendente_e_responde_pelo_prov
     await nas_unidades_do_teste(processar_fila, db_session, redis, enviar=Caixa())
     payload = {
         "event": "messages.upsert",
+        "instance": est.whatsapp_instance,
         "data": {
             "key": {"remoteJid": "5511922221111@s.whatsapp.net", "fromMe": False, "id": "abc"},
             "message": {"conversation": "1"},
@@ -400,7 +407,9 @@ async def test_webhook_entrega_a_resposta_ao_fluxo_pendente_e_responde_pelo_prov
         patch("app.api.v1.endpoints.chat.get_redis_client", return_value=redis),
         patch.object(EvolutionProvider, "enviar_mensagem", envio),
     ):
-        resposta = await async_client.post("/v1/chat/webhook/whatsapp", json=payload)
+        resposta = await async_client.post(
+            "/v1/chat/webhook/whatsapp", json=payload, headers={"X-Webhook-Token": "segredo-de-teste"}
+        )
 
     assert resposta.json() == {"status": "processado"}
     assert "Agendamento confirmado" in envio.await_args.args[1]
@@ -411,9 +420,11 @@ async def test_emergencia_em_resposta_pendente_orienta_samu_e_nao_registra_nada(
     est, _, prof, _ = await _unidade(db_session, com_slot=False)
     cliente = await criar_cliente(db_session, est, telefone="11911110000")
     redis = RedisFalso()
-    await mensageria.registrar_pendencia(redis, cliente.telefone, {"tipo": "avaliacao", "atendimento_id": 1}, ttl=60)
+    await mensageria.registrar_pendencia(
+        redis, cliente.telefone, {"tipo": "avaliacao", "atendimento_id": 1, "estabelecimento_id": est.id}, ttl=60
+    )
 
-    resposta = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "estou com dor no peito")
+    resposta = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "estou com dor no peito", est.id)
 
     assert "192" in resposta
     assert await mensageria.obter_pendencia(redis, cliente.telefone) is not None

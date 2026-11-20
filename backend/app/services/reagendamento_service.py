@@ -161,7 +161,7 @@ async def oferecer_reagendamento(
             await registrar_pendencia(
                 redis,
                 cliente.telefone,
-                {"tipo": "reagendamento", "oferta_id": oferta.id},
+                {"tipo": "reagendamento", "oferta_id": oferta.id, "estabelecimento_id": oferta.estabelecimento_id},
                 ttl=PRAZO_RESPOSTA_MIN * 60,
             )
         else:

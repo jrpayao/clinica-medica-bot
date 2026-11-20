@@ -176,9 +176,9 @@ class TestGetWhatsAppProvider:
             provider = get_whatsapp_provider()
         assert isinstance(provider, UazapiProvider)
 
-    def test_provider_desconhecido_usa_evolution(self):
-        """Provedor desconhecido deve fallback para evolution."""
+    def test_provider_desconhecido_falha_alto(self):
+        """Provedor desconhecido nao cai em silencio no evolution (T169)."""
         with patch("app.services.whatsapp.factory.settings") as mock_settings:
             mock_settings.whatsapp_provider = "provedor_inexistente"
-            provider = get_whatsapp_provider()
-        assert isinstance(provider, EvolutionProvider)
+            with pytest.raises(ValueError):
+                get_whatsapp_provider()

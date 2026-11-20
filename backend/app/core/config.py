@@ -67,7 +67,9 @@ class Settings(BaseSettings):
     evolution_api_url: str = "http://localhost:8080"
     evolution_api_key: str = ""
     whatsapp_instance: str = "medbot"
-    whatsapp_provider: str = "evolution"  # "evolution" | "uazapi" | "zapi" | "meta"
+    whatsapp_provider: str = "evolution"  # "evolution" | "uazapi"
+    # Segredo compartilhado com o provedor: enviado no header X-Webhook-Token a cada webhook
+    whatsapp_webhook_token: str = ""
 
     # Telemedicina (Jitsi Meet). O servidor publico meet.jit.si serve so para demonstracao:
     # exige login de quem abre a sala e corta chamadas embutidas apos 5 minutos.

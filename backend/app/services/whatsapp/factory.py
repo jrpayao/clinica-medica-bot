@@ -16,16 +16,13 @@ _PROVIDERS: dict[str, type] = {
 
 
 def get_whatsapp_provider() -> WhatsAppProvider:
-    """Retorna o provider configurado em WHATSAPP_PROVIDER (default: evolution)."""
+    """Retorna o provider configurado em WHATSAPP_PROVIDER (default: evolution). Valor inválido gera ValueError."""
     provider_name = settings.whatsapp_provider
     provider_class = _PROVIDERS.get(provider_name)
 
     if provider_class is None:
-        log.warning(
-            "whatsapp_provider_desconhecido",
-            provider=provider_name,
-            fallback="evolution",
-        )
-        provider_class = EvolutionProvider
+        # Cair em silêncio no Evolution mandaria mensagens por um canal que o operador não escolheu
+        log.error("whatsapp_provider_desconhecido", provider=provider_name, validos=sorted(_PROVIDERS))
+        raise ValueError(f"WHATSAPP_PROVIDER desconhecido: {provider_name!r} (use {' ou '.join(sorted(_PROVIDERS))})")
 
     return provider_class()

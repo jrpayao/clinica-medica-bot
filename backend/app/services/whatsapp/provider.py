@@ -5,7 +5,7 @@ from typing import Protocol, runtime_checkable
 
 @runtime_checkable
 class WhatsAppProvider(Protocol):
-    async def enviar_mensagem(self, telefone: str, mensagem: str) -> bool:
+    async def enviar_mensagem(self, telefone: str, mensagem: str, instancia: str | None = None) -> bool:
         """Envia mensagem de texto para o número informado.
 
         Returns:

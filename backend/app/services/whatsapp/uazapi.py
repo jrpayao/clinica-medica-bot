@@ -14,7 +14,7 @@ log = structlog.get_logger(__name__)
 class UazapiProvider:
     """Provedor WhatsApp via UazAPI — stub (não implementado)."""
 
-    async def enviar_mensagem(self, telefone: str, mensagem: str) -> bool:
+    async def enviar_mensagem(self, telefone: str, mensagem: str, instancia: str | None = None) -> bool:
         log.warning(
             "uazapi_nao_implementado",
             telefone=telefone[:5] + "***",

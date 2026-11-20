@@ -6,19 +6,23 @@ POST /v1/chat/encerrar           — encerrar sessao
 POST /v1/chat/webhook/whatsapp   — webhook Evolution API (WhatsApp)
 """
 
-import structlog
+import hmac
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, status
+import structlog
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import (
     get_estabelecimento_id_chat,
     validar_licenca_do_estabelecimento,
 )
+from app.core.config import PLANO_QUOTAS, settings
 from app.core.database import AsyncSessionLocal, get_db
 from app.core.redis import get_redis_client  # noqa: E402
+from app.models.estabelecimento import EstabelecimentoSaude
 from app.services.ia import limites_chat
 from app.services.ia.chat_service import ChatService
 from app.services.ia.robustez import FALLBACK_MESSAGE
@@ -171,6 +175,20 @@ async def websocket_chat(
         await websocket.close(code=1011, reason="Erro interno")
 
 
+DEDUP_WEBHOOK_TTL = 24 * 3600  # o provedor reenvia o mesmo evento em falhas; 24h cobre as tentativas
+
+
+def _webhook_autorizado(recebido: str | None) -> bool:
+    """Compara o header X-Webhook-Token com o segredo configurado, em tempo constante.
+
+    Sem segredo configurado só se aceita em DEBUG (desenvolvimento local); em produção, tudo é rejeitado.
+    """
+    segredo = settings.whatsapp_webhook_token
+    if not segredo:
+        return settings.debug
+    return hmac.compare_digest((recebido or "").encode(), segredo.encode())
+
+
 @router.post(
     "/webhook/whatsapp",
     status_code=status.HTTP_200_OK,
@@ -179,15 +197,21 @@ async def websocket_chat(
 async def webhook_whatsapp(
     request: Request,
     db: AsyncSession = Depends(get_db),
+    x_webhook_token: Annotated[str | None, Header()] = None,
 ) -> dict[str, str]:
     """Recebe mensagens do WhatsApp via Evolution API.
 
     Fluxo:
-    1. Parsear payload Evolution API
-    2. Buscar ou criar sessao de chat pelo telefone
-    3. Processar mensagem pelo ChatService
-    4. Enviar resposta via Evolution API
+    1. Autenticar pelo header X-Webhook-Token (segredo compartilhado)
+    2. Resolver a unidade pela instância do provedor; validar licença e plano (feature whatsapp)
+    3. Descartar mensagem já processada (dedup por id)
+    4. Tratar resposta a pergunta em aberto da unidade, ou processar pelo ChatService
+    5. Enviar a resposta pela instância da unidade
     """
+    if not _webhook_autorizado(x_webhook_token):
+        log.warning("whatsapp_webhook_nao_autorizado")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Webhook não autorizado")
+
     payload = await request.json()
     provedor = get_whatsapp_provider()
 
@@ -195,40 +219,94 @@ async def webhook_whatsapp(
     if not msg_data:
         return {"status": "ignorado"}
 
+    instancia = payload.get("instance") if isinstance(payload, dict) else None
+    estabelecimento_id = await _unidade_da_instancia(db, instancia)
+    if estabelecimento_id is None:
+        log.warning("whatsapp_instancia_desconhecida", instancia=str(instancia)[:50])
+        return {"status": "ignorado"}
+
+    if not await _unidade_atende_whatsapp(db, estabelecimento_id):
+        return {"status": "recusado"}
+
     telefone = msg_data["telefone"]
     mensagem = msg_data["mensagem"]
-
     redis = get_redis_client()
 
+    chave_dedup = None
+    if msg_data.get("message_id"):
+        chave_dedup = f"wa:msg:{estabelecimento_id}:{msg_data['message_id']}"
+        if not await redis.set(chave_dedup, "1", ex=DEDUP_WEBHOOK_TTL, nx=True):
+            log.info("whatsapp_mensagem_duplicada", telefone=mascarar_telefone(telefone))
+            return {"status": "duplicado"}
+
+    try:
+        await _processar_mensagem_whatsapp(
+            db, redis, provedor, instancia, estabelecimento_id, telefone, mensagem
+        )
+    except Exception:
+        # Falhou antes de responder: libera o id para o provedor poder reenviar
+        if chave_dedup:
+            await redis.delete(chave_dedup)
+        raise
+    return {"status": "processado"}
+
+
+async def _unidade_da_instancia(db: AsyncSession, instancia: str | None) -> int | None:
+    if not instancia or not isinstance(instancia, str):
+        return None
+    return (
+        await db.execute(
+            select(EstabelecimentoSaude.id).where(
+                EstabelecimentoSaude.whatsapp_instance == instancia,
+                EstabelecimentoSaude.ativo == True,  # noqa: E712
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _unidade_atende_whatsapp(db: AsyncSession, estabelecimento_id: int) -> bool:
+    """Licença válida e plano com a feature WhatsApp; senão a mensagem é descartada (200 para o provedor não reenviar)."""
+    try:
+        licenca = await validar_licenca_do_estabelecimento(db, estabelecimento_id)
+    except HTTPException as erro:
+        log.warning("whatsapp_unidade_sem_licenca", unidade=estabelecimento_id, motivo=erro.status_code)
+        return False
+    if not PLANO_QUOTAS.get(licenca.plano, {}).get("whatsapp", False):
+        log.warning("whatsapp_plano_sem_whatsapp", unidade=estabelecimento_id, plano=licenca.plano)
+        return False
+    return True
+
+
+async def _processar_mensagem_whatsapp(
+    db: AsyncSession,
+    redis,
+    provedor,
+    instancia: str,
+    estabelecimento_id: int,
+    telefone: str,
+    mensagem: str,
+) -> None:
     # Resposta a uma pergunta que o sistema fez (fila de espera, reagendamento, avaliação)
-    resposta_pendente = await tratar_resposta_pendente(db, redis, telefone, mensagem)
+    resposta_pendente = await tratar_resposta_pendente(db, redis, telefone, mensagem, estabelecimento_id)
     if resposta_pendente is not None:
         await db.commit()
-        await provedor.enviar_mensagem(telefone, resposta_pendente)
+        await provedor.enviar_mensagem(telefone, resposta_pendente, instancia=instancia)
         log.info("whatsapp_resposta_pendente_tratada", telefone=mascarar_telefone(telefone))
-        return {"status": "processado"}
+        return
 
     service = ChatService(db, redis)
 
-    # Buscar sessao existente pelo telefone ou criar nova
-    session_key = f"chat:whatsapp:{telefone}"
+    # Uma conversa por (unidade, telefone): o mesmo número pode falar com unidades diferentes
+    session_key = f"chat:whatsapp:{estabelecimento_id}:{telefone}"
     session_token = await redis.get(session_key)
 
     if not session_token:
-        session_token = await service.criar_sessao(canal="WHATSAPP")
+        session_token = await service.criar_sessao(canal="WHATSAPP", estabelecimento_id=estabelecimento_id)
         await redis.set(session_key, session_token, ex=1800)
 
-    resultado = await service.processar_mensagem(
-        session_token=session_token,
-        mensagem=mensagem,
-    )
+    resultado = await service.processar_mensagem(session_token=session_token, mensagem=mensagem)
 
-    # Enviar resposta via WhatsApp
     if resultado.get("resposta"):
-        await provedor.enviar_mensagem(telefone, resultado["resposta"])
+        await provedor.enviar_mensagem(telefone, resultado["resposta"], instancia=instancia)
 
-    log.info(
-        "whatsapp_webhook_processado",
-        telefone=mascarar_telefone(telefone),
-    )
-    return {"status": "processado"}
+    log.info("whatsapp_webhook_processado", telefone=mascarar_telefone(telefone), unidade=estabelecimento_id)

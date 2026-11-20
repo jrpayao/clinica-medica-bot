@@ -111,7 +111,7 @@ async def test_avaliacao_e_pedida_24h_depois_do_atendimento(db_session):
     assert "1 a 5" in wa.textos[0]
     assert atendimento.avaliacao_solicitada_em is not None
     assert await obter_pendencia(redis, paciente.telefone) == {
-        "tipo": "avaliacao", "atendimento_id": atendimento.id,
+        "tipo": "avaliacao", "atendimento_id": atendimento.id, "estabelecimento_id": atendimento.estabelecimento_id,
     }
 
 

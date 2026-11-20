@@ -110,7 +110,7 @@ async def test_slot_livre_e_oferecido_ao_primeiro_da_fila_e_fica_reservado(db_se
     assert len(caixa.enviadas) == 1
     assert "Dra. Ana Lima" in caixa.textos[0]
     assert "1" in caixa.textos[0]
-    assert await obter_pendencia(redis, primeira.telefone) == {"tipo": "fila", "fila_id": entrada.id}
+    assert await obter_pendencia(redis, primeira.telefone) == {"tipo": "fila", "fila_id": entrada.id, "estabelecimento_id": entrada.estabelecimento_id}
 
 
 async def test_dois_slots_atendem_os_dois_primeiros_da_fila(db_session):
