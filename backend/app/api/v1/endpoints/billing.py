@@ -5,7 +5,7 @@ Controle de acesso (RBAC):
   ADMIN_ESTABELECIMENTO → vê apenas o próprio estabelecimento (extraído do JWT)
 
 GET  /v1/billing/config                  — leitura de limites (ambos os roles)
-PATCH /v1/billing/config                 — atualizar limites (ambos os roles)
+PATCH /v1/billing/config                 — atualizar limites (somente ADMIN_GLOBAL)
 GET  /v1/billing/dashboard               — resumo diário com filtro RBAC
 GET  /v1/billing/export                  — CSV com filtro RBAC
 GET  /v1/billing/por-estabelecimento     — ranking por tenant (ADMIN_GLOBAL)
@@ -23,8 +23,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_current_user, require_role
-from app.core.config import settings
 from app.core.database import get_db
+from app.services.config_plataforma_service import obter_limites_billing, salvar_limites_billing
 from app.services.ia.billing import (
     listar_registros,
     obter_custo_diario_total,
@@ -63,44 +63,38 @@ def _resolver_estabelecimento_id(
     return estabelecimento_id_param
 
 
+def _config_publica(limites: dict) -> dict:
+    return {
+        "daily_limit_usd": limites["daily_limit_usd"],
+        "monthly_limit_usd": limites["monthly_limit_usd"],
+        "alert_threshold": limites["alert_threshold_pct"] / 100,
+    }
+
+
 @router.get(
     "/config",
     summary="Configurações de limites de billing",
     dependencies=[Depends(require_role(*_ROLES_ADMIN))],
 )
-async def obter_config() -> dict:
-    """Retorna limites de custo configurados."""
-    return {
-        "daily_limit_usd": settings.daily_limit_usd,
-        "monthly_limit_usd": settings.monthly_limit_usd,
-        "alert_threshold": settings.alert_threshold_pct / 100,
-    }
+async def obter_config(db: AsyncSession = Depends(get_db)) -> dict:
+    """Retorna limites de custo vigentes (os persistidos, ou o padrão do ambiente)."""
+    return _config_publica(await obter_limites_billing(db))
 
 
 @router.patch(
     "/config",
-    summary="Atualizar limites de billing (runtime)",
-    dependencies=[Depends(require_role(*_ROLES_ADMIN))],
+    summary="Atualizar limites de billing (somente ADMIN_GLOBAL)",
+    dependencies=[Depends(require_role("ADMIN_GLOBAL"))],
 )
-async def atualizar_config(dados: BillingConfigUpdate) -> dict:
-    """Atualiza limites de custo em memória (reset ao reiniciar)."""
-    if dados.daily_limit_usd is not None:
-        settings.daily_limit_usd = dados.daily_limit_usd
-    if dados.monthly_limit_usd is not None:
-        settings.monthly_limit_usd = dados.monthly_limit_usd
-    if dados.alert_threshold is not None:
-        settings.alert_threshold_pct = int(dados.alert_threshold * 100)
-    log.info(
-        "billing_config_atualizado",
-        daily_limit=settings.daily_limit_usd,
-        monthly_limit=settings.monthly_limit_usd,
-        alert_threshold_pct=settings.alert_threshold_pct,
+async def atualizar_config(dados: BillingConfigUpdate, db: AsyncSession = Depends(get_db)) -> dict:
+    """Grava os limites no banco: valem para todos os processos e sobrevivem a reinícios."""
+    limites = await salvar_limites_billing(
+        db,
+        daily_limit_usd=dados.daily_limit_usd,
+        monthly_limit_usd=dados.monthly_limit_usd,
+        alert_threshold_pct=round(dados.alert_threshold * 100) if dados.alert_threshold is not None else None,
     )
-    return {
-        "daily_limit_usd": settings.daily_limit_usd,
-        "monthly_limit_usd": settings.monthly_limit_usd,
-        "alert_threshold": settings.alert_threshold_pct / 100,
-    }
+    return _config_publica(limites)
 
 
 @router.get(
@@ -128,6 +122,8 @@ async def dashboard(
     por_modelo = await obter_resumo_por_modelo(db, data=data, estabelecimento_id=est_id)
     por_feature = await obter_resumo_por_feature(db, data=data, estabelecimento_id=est_id)
     custo_total = await obter_custo_diario_total(db, data=data, estabelecimento_id=est_id)
+    limites = await obter_limites_billing(db)
+    limite_diario = limites["daily_limit_usd"]
 
     return {
         "resumo": resumo,
@@ -135,11 +131,11 @@ async def dashboard(
         "por_feature": por_feature,
         "filtro_estabelecimento_id": est_id,
         "limites": {
-            "diario_usd": settings.daily_limit_usd,
-            "mensal_usd": settings.monthly_limit_usd,
+            "diario_usd": limite_diario,
+            "mensal_usd": limites["monthly_limit_usd"],
             "custo_atual_usd": float(custo_total),
-            "percentual_usado": float(custo_total) / settings.daily_limit_usd * 100
-            if settings.daily_limit_usd > 0
+            "percentual_usado": float(custo_total) / limite_diario * 100
+            if limite_diario > 0
             else 0,
         },
     }

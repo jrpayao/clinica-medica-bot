@@ -47,29 +47,29 @@ async def test_custo_em_100_gera_alerta_critico():
 
     assert resultado["alerta"] is True
     assert resultado["nivel"] == "critical"
-    assert resultado["desativar_premium"] is True
+    assert resultado["acao"] == "notificar_admin"
 
 
-async def test_custo_acima_100_desativa_premium():
-    """RF: Custo acima de 100% tambem desativa premium."""
+async def test_custo_acima_100_alerta_critico():
+    """RF: Custo acima de 100% tambem alerta critico."""
     resultado = await verificar_limites_custo(
         custo_atual=Decimal("12.50"),
         limite_diario=Decimal("10.00"),
     )
 
-    assert resultado["desativar_premium"] is True
+    assert resultado["acao"] == "notificar_admin"
     assert resultado["percentual"] > 100
 
 
-async def test_custo_entre_80_e_100_nao_desativa():
-    """RF: Custo entre 80-100% alerta mas NAO desativa premium."""
+async def test_custo_entre_80_e_100_so_alerta():
+    """RF: Custo entre 80-100% gera apenas alerta de warning."""
     resultado = await verificar_limites_custo(
         custo_atual=Decimal("9.00"),
         limite_diario=Decimal("10.00"),
     )
 
     assert resultado["alerta"] is True
-    assert resultado["desativar_premium"] is False
+    assert "desativar_premium" not in resultado
 
 
 async def test_limite_zero_nao_divide_por_zero():

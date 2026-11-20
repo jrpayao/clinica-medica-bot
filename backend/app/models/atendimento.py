@@ -111,6 +111,8 @@ class Atendimento(Base, TimestampMixin):
     avaliacao_solicitada_em: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    lembrete_d1_enviado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lembrete_h2_enviado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     estabelecimento_id: Mapped[int] = mapped_column(
         ForeignKey("estabelecimentos.id"), nullable=False, index=True
     )

@@ -4,14 +4,18 @@ D-1: Lembrete 24 horas antes da consulta.
 H-2: Lembrete 2 horas antes da consulta.
 """
 
-from datetime import date, datetime, timedelta
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.tempo import fuso_valido
 from app.models.atendimento import Atendimento, AtendimentoStatus
+from app.models.estabelecimento import EstabelecimentoSaude
 from app.models.slot import Slot
 from app.services.mensageria import instancia_da_unidade
 from app.services.notificacao_service import enviar_email, template_email_lembrete
@@ -19,21 +23,36 @@ from app.services.whatsapp_service import (
     enviar_mensagem_whatsapp,
     template_lembrete_consulta,
 )
+from app.workers.base import executar
 from app.workers.celery_app import celery_app
 
 log = structlog.get_logger(__name__)
 
+# Cancelada, realizada, falta etc. não recebem lembrete; agendada e confirmada, sim
+STATUS_COM_LEMBRETE = (AtendimentoStatus.AGENDADA, AtendimentoStatus.CONFIRMADA)
+JANELA_H2 = timedelta(hours=2)
+_MARCADOR = {"D-1": "lembrete_d1_enviado_em", "H-2": "lembrete_h2_enviado_em"}
 
-async def buscar_consultas_para_lembrete_d1(db: AsyncSession) -> list[Atendimento]:
-    """Busca atendimentos agendados para amanha (D-1)."""
-    amanha = date.today() + timedelta(days=1)
 
-    query = (
-        select(Atendimento)
+async def _candidatos(
+    db: AsyncSession, tipo: str, agora_utc: datetime, estabelecimento_id: int | None
+) -> list[Atendimento]:
+    """Atendimentos ainda sem o lembrete `tipo` cujo horário, no fuso da própria unidade, cai na janela.
+
+    O slot guarda data/hora locais; a busca em SQL é folgada (dia UTC -1 a +2) e o corte exato é
+    feito aqui com o relógio de cada unidade.
+    """
+    marcador = getattr(Atendimento, _MARCADOR[tipo])
+    dia_utc = agora_utc.date()
+    consulta = (
+        select(Atendimento, EstabelecimentoSaude.timezone)
         .join(Slot, Atendimento.slot_id == Slot.id)
+        .join(EstabelecimentoSaude, Atendimento.estabelecimento_id == EstabelecimentoSaude.id)
         .where(
-            Atendimento.status == AtendimentoStatus.AGENDADA,
-            Slot.data == amanha,
+            Atendimento.status.in_(STATUS_COM_LEMBRETE),
+            marcador.is_(None),
+            Slot.data >= dia_utc - timedelta(days=1),
+            Slot.data <= dia_utc + timedelta(days=2),
         )
         .options(
             joinedload(Atendimento.cliente),
@@ -41,43 +60,86 @@ async def buscar_consultas_para_lembrete_d1(db: AsyncSession) -> list[Atendiment
             joinedload(Atendimento.especialidade),
             joinedload(Atendimento.slot),
         )
+        .order_by(Atendimento.id)
     )
+    if estabelecimento_id is not None:
+        consulta = consulta.where(Atendimento.estabelecimento_id == estabelecimento_id)
 
-    result = await db.execute(query)
-    return list(result.scalars().all())
+    escolhidos = []
+    for atendimento, fuso in (await db.execute(consulta)).unique().all():
+        agora = agora_utc.astimezone(ZoneInfo(fuso_valido(fuso))).replace(tzinfo=None)
+        slot = atendimento.slot
+        if tipo == "D-1":
+            na_janela = slot.data == agora.date() + timedelta(days=1)
+        else:
+            inicio = datetime.combine(slot.data, slot.hora_inicio)
+            na_janela = agora < inicio <= agora + JANELA_H2
+        if na_janela:
+            escolhidos.append(atendimento)
+    return escolhidos
 
 
-async def buscar_consultas_para_lembrete_h2(db: AsyncSession) -> list[Atendimento]:
-    """Busca atendimentos nas proximas 2 horas (H-2)."""
-    agora = datetime.now()
-    limite = agora + timedelta(hours=2)
-    hoje = date.today()
+async def buscar_consultas_para_lembrete_d1(
+    db: AsyncSession, agora_utc: datetime | None = None, estabelecimento_id: int | None = None
+) -> list[Atendimento]:
+    """Atendimentos de amanhã (no fuso da unidade) que ainda não receberam o D-1."""
+    return await _candidatos(db, "D-1", agora_utc or datetime.now(UTC), estabelecimento_id)
 
-    query = (
-        select(Atendimento)
-        .join(Slot, Atendimento.slot_id == Slot.id)
-        .where(
-            Atendimento.status == AtendimentoStatus.AGENDADA,
-            Slot.data == hoje,
-            Slot.hora_inicio >= agora.time(),
-            Slot.hora_inicio <= limite.time(),
-        )
-        .options(
-            joinedload(Atendimento.cliente),
-            joinedload(Atendimento.profissional),
-            joinedload(Atendimento.especialidade),
-            joinedload(Atendimento.slot),
-        )
+
+async def buscar_consultas_para_lembrete_h2(
+    db: AsyncSession, agora_utc: datetime | None = None, estabelecimento_id: int | None = None
+) -> list[Atendimento]:
+    """Atendimentos que começam nas próximas 2 horas (relógio da unidade) e ainda sem o H-2."""
+    return await _candidatos(db, "H-2", agora_utc or datetime.now(UTC), estabelecimento_id)
+
+
+async def _definir_marcador(db: AsyncSession, atendimento: Atendimento, tipo: str, valor: datetime | None) -> bool:
+    """Grava o marcador de envio; ao marcar (valor não nulo) só vale se ainda estava vazio."""
+    coluna = getattr(Atendimento, _MARCADOR[tipo])
+    comando = update(Atendimento).where(Atendimento.id == atendimento.id)
+    if valor is not None:
+        comando = comando.where(coluna.is_(None))
+    resultado = await db.execute(
+        comando.values({_MARCADOR[tipo]: valor}).execution_options(synchronize_session=False)
     )
+    if resultado.rowcount != 1:
+        return False
+    setattr(atendimento, _MARCADOR[tipo], valor)
+    return True
 
-    result = await db.execute(query)
-    return list(result.scalars().all())
+
+async def processar_lembretes(
+    db: AsyncSession,
+    tipo: str,
+    agora_utc: datetime | None = None,
+    estabelecimento_id: int | None = None,
+    enviar: Callable[..., Awaitable[bool]] | None = None,
+) -> dict:
+    """Envia os lembretes `tipo` ("D-1" ou "H-2") pendentes, no máximo uma vez por atendimento.
+
+    O marcador é gravado e confirmado antes do envio (uma execução concorrente não repete); se
+    nenhum canal entregar, é desfeito para a próxima rodada tentar de novo.
+    """
+    agora_utc = agora_utc or datetime.now(UTC)
+    enviar = enviar or enviar_lembrete
+    enviados = 0
+    for atendimento in await _candidatos(db, tipo, agora_utc, estabelecimento_id):
+        if not await _definir_marcador(db, atendimento, tipo, agora_utc):
+            continue
+        await db.commit()
+        instancia = await instancia_da_unidade(db, atendimento.estabelecimento_id)
+        if await enviar(atendimento, tipo=tipo, instancia=instancia):
+            enviados += 1
+            continue
+        await _definir_marcador(db, atendimento, tipo, None)
+        await db.commit()
+    return {"enviados": enviados}
 
 
-async def enviar_lembrete(atendimento, tipo: str = "D-1", instancia: str | None = None) -> None:
+async def enviar_lembrete(atendimento, tipo: str = "D-1", instancia: str | None = None) -> bool:
     """Envia lembrete via WhatsApp e email para um atendimento.
 
-    Falha em um canal nao impede envio no outro.
+    Falha em um canal nao impede envio no outro. Devolve True se ao menos um canal entregou.
     """
     paciente = atendimento.cliente
     medico = atendimento.profissional
@@ -119,41 +181,16 @@ async def enviar_lembrete(atendimento, tipo: str = "D-1", instancia: str | None 
         whatsapp=wa_ok,
         email=email_ok,
     )
+    return bool(wa_ok or email_ok)
 
 
 @celery_app.task(name="enviar_lembretes_d1")
 def enviar_lembretes_d1() -> dict:
     """Task Celery: envia lembretes D-1 (24h antes)."""
-    import asyncio
-
-    from app.core.database import AsyncSessionLocal
-
-    async def _run():
-        async with AsyncSessionLocal() as db:
-            atendimentos = await buscar_consultas_para_lembrete_d1(db)
-            for atendimento in atendimentos:
-                await enviar_lembrete(
-                    atendimento, tipo="D-1", instancia=await instancia_da_unidade(db, atendimento.estabelecimento_id)
-                )
-            return {"enviados": len(atendimentos)}
-
-    return asyncio.get_event_loop().run_until_complete(_run())
+    return executar(lambda db, _redis: processar_lembretes(db, "D-1"))
 
 
 @celery_app.task(name="enviar_lembretes_h2")
 def enviar_lembretes_h2() -> dict:
     """Task Celery: envia lembretes H-2 (2h antes)."""
-    import asyncio
-
-    from app.core.database import AsyncSessionLocal
-
-    async def _run():
-        async with AsyncSessionLocal() as db:
-            atendimentos = await buscar_consultas_para_lembrete_h2(db)
-            for atendimento in atendimentos:
-                await enviar_lembrete(
-                    atendimento, tipo="H-2", instancia=await instancia_da_unidade(db, atendimento.estabelecimento_id)
-                )
-            return {"enviados": len(atendimentos)}
-
-    return asyncio.get_event_loop().run_until_complete(_run())
+    return executar(lambda db, _redis: processar_lembretes(db, "H-2"))

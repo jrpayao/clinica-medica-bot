@@ -5,7 +5,7 @@ quebra em produção, onde o VPS roda em UTC: às 21h de Brasília o servidor j�
 Cada estabelecimento tem o seu fuso (`estabelecimentos.timezone`); APP_TIMEZONE é o padrão.
 """
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
@@ -44,3 +44,15 @@ async def fuso_do_estabelecimento(db: AsyncSession, estabelecimento_id: int | No
         select(EstabelecimentoSaude.timezone).where(EstabelecimentoSaude.id == estabelecimento_id)
     )
     return fuso_valido(resultado.scalar_one_or_none())
+
+
+def periodo_utc(inicio: date, fim: date, fuso: str | None = None) -> tuple[datetime, datetime]:
+    """Converte o período local [inicio 00:00, fim+1 00:00) da unidade em instantes UTC (fim exclusivo).
+
+    `created_at` é guardado em UTC; comparar `cast(created_at, Date)` com datas locais erra o dia
+    entre 21h e 24h em Brasília e impede o uso de índices. Compare `created_at >= ini` e `< fim`.
+    """
+    zona = ZoneInfo(fuso_valido(fuso))
+    comeco = datetime.combine(inicio, time.min, tzinfo=zona).astimezone(UTC)
+    termino = datetime.combine(fim + timedelta(days=1), time.min, tzinfo=zona).astimezone(UTC)
+    return comeco, termino

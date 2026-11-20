@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import require_estabelecimento, require_role, require_staff
+from app.api.v1.dependencies import require_estabelecimento, require_quota_medico, require_role, require_staff
 from app.core.database import get_db
 from app.schemas.atendimento import SlotResponse
 from app.schemas.profissional import (
@@ -47,6 +47,7 @@ async def buscar_profissional(
     response_model=ProfissionalResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Criar profissional",
+    dependencies=[Depends(require_quota_medico)],
 )
 async def criar_profissional(
     dados: ProfissionalCreate,

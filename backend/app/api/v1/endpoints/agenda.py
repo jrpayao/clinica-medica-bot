@@ -28,6 +28,7 @@ from app.services.agenda_service import (
     SlotNaoEncontradoError,
     listar_slots_dia,
 )
+from app.services.licenca_service import QuotaConsultasExcedidaError
 from app.services.reagendamento_service import cancelar_com_motivo
 
 # Agenda é da equipe: o paciente usa /paciente/atendimentos
@@ -129,6 +130,11 @@ async def agendar_atendimento(
         raise HTTPException(status_code=404, detail=str(e))
     except SlotIndisponivelError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except QuotaConsultasExcedidaError as e:
+        raise HTTPException(
+            status_code=402,
+            detail=f"Quota de consultas mensais atingida ({e.atual}/{e.limite}) para o plano. Faça upgrade.",
+        )
 
 
 @router.patch(

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import metricas
 from app.core.config import settings
 from app.services.agenda_service import AgendaService, SlotIndisponivelError
+from app.services.licenca_service import QuotaConsultasExcedidaError
 from app.services.cliente_service import inserir_ou_reler
 from app.services.ia import billing, limites_chat
 from app.services.ia.dados_paciente import localizar_por_nome, mascarar_cpf, normalizar_cpf
@@ -1603,6 +1604,14 @@ class ChatService:
             resposta = (
                 "Esse horário acabou de ser ocupado por outra pessoa. "
                 "Envie uma nova mensagem para recomeçar e ver outros horários disponíveis."
+            )
+
+        except QuotaConsultasExcedidaError:
+            log.warning("agendamento_chat_quota_excedida", estabelecimento_id=estabelecimento_id)
+            await self.db.rollback()
+            resposta = (
+                "No momento esta unidade não está aceitando novos agendamentos automáticos. "
+                f"Por favor, fale com a recepção para marcar a consulta. Seus dados: {nome} / {telefone}."
             )
 
         except Exception as e:

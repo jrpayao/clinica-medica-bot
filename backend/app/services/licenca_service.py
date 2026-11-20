@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import cache
 from app.core.config import PLANO_QUOTAS, TRIAL_DIAS
+from app.core.tempo import fuso_do_estabelecimento, hoje_local, periodo_utc
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.licenca import Licenca, LicencaStatus
 from app.models.profissional_estabelecimento import ProfissionalEstabelecimento
@@ -281,8 +282,10 @@ class LicencaService:
         if max_consultas is None:
             return  # enterprise — ilimitado
 
-        agora = datetime.now(UTC)
-        inicio_mes = agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        # O mês de cobrança começa à meia-noite do dia 1 no fuso da unidade
+        fuso = await fuso_do_estabelecimento(self.db, estabelecimento_id)
+        primeiro_dia = hoje_local(fuso).replace(day=1)
+        inicio_mes = periodo_utc(primeiro_dia, primeiro_dia, fuso)[0]
 
         result = await self.db.execute(
             select(func.count()).where(
@@ -308,8 +311,10 @@ class LicencaService:
 
     async def contar_consultas_mes(self, estabelecimento_id: int) -> int:
         """Conta consultas não canceladas no mês corrente."""
-        agora = datetime.now(UTC)
-        inicio_mes = agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        # O mês de cobrança começa à meia-noite do dia 1 no fuso da unidade
+        fuso = await fuso_do_estabelecimento(self.db, estabelecimento_id)
+        primeiro_dia = hoje_local(fuso).replace(day=1)
+        inicio_mes = periodo_utc(primeiro_dia, primeiro_dia, fuso)[0]
 
         result = await self.db.execute(
             select(func.count()).where(

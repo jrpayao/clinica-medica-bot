@@ -3,17 +3,18 @@
 REGRA INVIOLAVEL: Toda chamada LLM DEVE passar por este servico.
 """
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import structlog
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import json
 
 from app.core import metricas
 from app.core.config import MODEL_PRICING, settings
+from app.core.tempo import fuso_do_estabelecimento, hoje_local, periodo_utc
 from app.models.estabelecimento import EstabelecimentoSaude
 from app.models.token_usage import TokenFeature, TokenUsage
 
@@ -106,6 +107,16 @@ async def registrar_uso(
     return registro
 
 
+async def _janela_do_dia(
+    db: AsyncSession, data: date | None, estabelecimento_id: int | None
+) -> tuple[date, datetime, datetime]:
+    """Dia local da unidade (hoje, se omitido) e seus limites em UTC [ini, fim)."""
+    fuso = await fuso_do_estabelecimento(db, estabelecimento_id)
+    data = data or hoje_local(fuso)
+    ini, fim = periodo_utc(data, data, fuso)
+    return data, ini, fim
+
+
 def _aplicar_filtro_estabelecimento(
     query,
     estabelecimento_id: int | None,
@@ -122,13 +133,12 @@ async def obter_resumo_diario(
     estabelecimento_id: int | None = None,
 ) -> dict:
     """Retorna total de tokens e custo para um dia."""
-    if data is None:
-        data = date.today()
+    data, ini, fim = await _janela_do_dia(db, data, estabelecimento_id)
 
     query = select(
         func.sum(TokenUsage.total_tokens),
         func.sum(TokenUsage.cost_usd),
-    ).where(cast(TokenUsage.created_at, Date) == data)
+    ).where(TokenUsage.created_at >= ini, TokenUsage.created_at < fim)
     query = _aplicar_filtro_estabelecimento(query, estabelecimento_id)
 
     result = await db.execute(query)
@@ -147,8 +157,7 @@ async def obter_resumo_por_modelo(
     estabelecimento_id: int | None = None,
 ) -> list[dict]:
     """Retorna uso agrupado por modelo para um dia."""
-    if data is None:
-        data = date.today()
+    data, ini, fim = await _janela_do_dia(db, data, estabelecimento_id)
 
     query = (
         select(
@@ -157,7 +166,7 @@ async def obter_resumo_por_modelo(
             func.sum(TokenUsage.total_tokens),
             func.sum(TokenUsage.cost_usd),
         )
-        .where(cast(TokenUsage.created_at, Date) == data)
+        .where(TokenUsage.created_at >= ini, TokenUsage.created_at < fim)
         .group_by(TokenUsage.modelo)
         .order_by(func.sum(TokenUsage.cost_usd).desc())
     )
@@ -181,8 +190,7 @@ async def obter_resumo_por_feature(
     estabelecimento_id: int | None = None,
 ) -> list[dict]:
     """Retorna uso agrupado por feature para um dia."""
-    if data is None:
-        data = date.today()
+    data, ini, fim = await _janela_do_dia(db, data, estabelecimento_id)
 
     query = (
         select(
@@ -191,7 +199,7 @@ async def obter_resumo_por_feature(
             func.sum(TokenUsage.total_tokens),
             func.sum(TokenUsage.cost_usd),
         )
-        .where(cast(TokenUsage.created_at, Date) == data)
+        .where(TokenUsage.created_at >= ini, TokenUsage.created_at < fim)
         .group_by(TokenUsage.feature)
         .order_by(func.sum(TokenUsage.cost_usd).desc())
     )
@@ -215,11 +223,10 @@ async def obter_custo_diario_total(
     estabelecimento_id: int | None = None,
 ) -> Decimal:
     """Retorna custo total do dia."""
-    if data is None:
-        data = date.today()
+    data, ini, fim = await _janela_do_dia(db, data, estabelecimento_id)
 
     query = select(func.sum(TokenUsage.cost_usd)).where(
-        cast(TokenUsage.created_at, Date) == data
+        TokenUsage.created_at >= ini, TokenUsage.created_at < fim
     )
     query = _aplicar_filtro_estabelecimento(query, estabelecimento_id)
     result = await db.execute(query)
@@ -231,8 +238,7 @@ async def obter_ranking_por_estabelecimento(
     data: date | None = None,
 ) -> list[dict]:
     """Retorna custo agregado por estabelecimento para um dia. Apenas ADMIN_GLOBAL."""
-    if data is None:
-        data = date.today()
+    data, ini, fim = await _janela_do_dia(db, data, None)
 
     query = (
         select(
@@ -247,7 +253,7 @@ async def obter_ranking_por_estabelecimento(
             TokenUsage.estabelecimento_id == EstabelecimentoSaude.id,
             isouter=True,
         )
-        .where(cast(TokenUsage.created_at, Date) == data)
+        .where(TokenUsage.created_at >= ini, TokenUsage.created_at < fim)
         .where(TokenUsage.estabelecimento_id.isnot(None))
         .group_by(TokenUsage.estabelecimento_id, EstabelecimentoSaude.nome)
         .order_by(func.sum(TokenUsage.cost_usd).desc())
@@ -275,10 +281,11 @@ async def listar_registros(
     """Lista registros de token_usage com filtros de data e estabelecimento."""
     query = select(TokenUsage).order_by(TokenUsage.created_at.desc())
 
+    fuso = await fuso_do_estabelecimento(db, estabelecimento_id)
     if data_inicio:
-        query = query.where(cast(TokenUsage.created_at, Date) >= data_inicio)
+        query = query.where(TokenUsage.created_at >= periodo_utc(data_inicio, data_inicio, fuso)[0])
     if data_fim:
-        query = query.where(cast(TokenUsage.created_at, Date) <= data_fim)
+        query = query.where(TokenUsage.created_at < periodo_utc(data_fim, data_fim, fuso)[1])
     query = _aplicar_filtro_estabelecimento(query, estabelecimento_id)
 
     result = await db.execute(query)

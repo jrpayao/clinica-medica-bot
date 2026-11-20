@@ -6,9 +6,10 @@ Todos recebem o período (datas inclusive) e ficam restritos ao estabelecimento 
 from collections import Counter
 from datetime import date
 
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tempo import fuso_do_estabelecimento, periodo_utc
 from app.models.atendimento import Atendimento, AtendimentoCanal, AtendimentoStatus
 from app.models.especialidade import Especialidade
 from app.models.fila_espera import FilaEspera, FilaEsperaStatus
@@ -149,6 +150,7 @@ async def sintomas(
 
 async def custo_por_agendamento(db: AsyncSession, estabelecimento_id: int, inicio: date, fim: date) -> dict:
     """Gasto de IA do período dividido pelos agendamentos que vieram do chat (portal e WhatsApp)."""
+    ini_utc, fim_utc = periodo_utc(inicio, fim, await fuso_do_estabelecimento(db, estabelecimento_id))
     custo, tokens, chamadas = (
         await db.execute(
             select(
@@ -157,8 +159,8 @@ async def custo_por_agendamento(db: AsyncSession, estabelecimento_id: int, inici
                 func.count(TokenUsage.id),
             ).where(
                 TokenUsage.estabelecimento_id == estabelecimento_id,
-                cast(TokenUsage.created_at, Date) >= inicio,
-                cast(TokenUsage.created_at, Date) <= fim,
+                TokenUsage.created_at >= ini_utc,
+                TokenUsage.created_at < fim_utc,
             )
         )
     ).one()
@@ -167,8 +169,8 @@ async def custo_por_agendamento(db: AsyncSession, estabelecimento_id: int, inici
             select(func.count(Atendimento.id)).where(
                 Atendimento.estabelecimento_id == estabelecimento_id,
                 Atendimento.canal_origem.in_((AtendimentoCanal.PORTAL, AtendimentoCanal.WHATSAPP)),
-                cast(Atendimento.created_at, Date) >= inicio,
-                cast(Atendimento.created_at, Date) <= fim,
+                Atendimento.created_at >= ini_utc,
+                Atendimento.created_at < fim_utc,
             )
         )
     ).scalar_one()
@@ -184,12 +186,13 @@ async def custo_por_agendamento(db: AsyncSession, estabelecimento_id: int, inici
 
 async def fila_espera(db: AsyncSession, estabelecimento_id: int, inicio: date, fim: date) -> dict:
     """Entradas na fila no período: situação atual, conversão em agendamento e espera até a oferta."""
+    ini_utc, fim_utc = periodo_utc(inicio, fim, await fuso_do_estabelecimento(db, estabelecimento_id))
     linhas = (
         await db.execute(
             select(FilaEspera.status, FilaEspera.created_at, FilaEspera.notificado_em).where(
                 FilaEspera.estabelecimento_id == estabelecimento_id,
-                cast(FilaEspera.created_at, Date) >= inicio,
-                cast(FilaEspera.created_at, Date) <= fim,
+                FilaEspera.created_at >= ini_utc,
+                FilaEspera.created_at < fim_utc,
             )
         )
     ).all()

@@ -8,9 +8,10 @@ import re
 from datetime import date, datetime, timedelta, timezone
 
 import structlog
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tempo import fuso_do_estabelecimento, periodo_utc
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.atendimento_historico import AtendimentoStatusHistorico
 from app.models.avaliacao import Avaliacao, AvaliacaoCanal
@@ -190,11 +191,14 @@ async def registrar_comentario(db: AsyncSession, avaliacao_id: int, mensagem: st
     return "Obrigado! Sua opinião ajuda a melhorar o atendimento."
 
 
-def _no_periodo(consulta, estabelecimento_id: int, inicio: date, fim: date, profissional_id: int | None):
+def _no_periodo(
+    consulta, estabelecimento_id: int, inicio: date, fim: date, profissional_id: int | None, fuso: str | None = None
+):
+    ini_utc, fim_utc = periodo_utc(inicio, fim, fuso)  # período local da unidade, convertido p/ UTC
     consulta = consulta.where(
         Avaliacao.estabelecimento_id == estabelecimento_id,
-        cast(Avaliacao.created_at, Date) >= inicio,
-        cast(Avaliacao.created_at, Date) <= fim,
+        Avaliacao.created_at >= ini_utc,
+        Avaliacao.created_at < fim_utc,
     )
     if profissional_id is not None:
         consulta = consulta.where(Avaliacao.profissional_id == profissional_id)
@@ -214,6 +218,7 @@ async def listar_avaliacoes(
         .join(Cliente, Avaliacao.cliente_id == Cliente.id)
         .join(Profissional, Avaliacao.profissional_id == Profissional.id),
         estabelecimento_id, inicio, fim, profissional_id,
+        await fuso_do_estabelecimento(db, estabelecimento_id),
     ).order_by(Avaliacao.created_at.desc(), Avaliacao.id.desc()).limit(limite)
     return [
         {
@@ -245,6 +250,7 @@ async def resumo_nps(
                     Profissional, Avaliacao.profissional_id == Profissional.id
                 ),
                 estabelecimento_id, inicio, fim, profissional_id,
+                await fuso_do_estabelecimento(db, estabelecimento_id),
             )
         )
     ).all()

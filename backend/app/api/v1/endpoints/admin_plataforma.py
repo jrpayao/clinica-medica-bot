@@ -12,11 +12,12 @@ from typing import Annotated
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_current_user, require_role
 from app.core.database import get_db
+from app.core.tempo import hoje_local, periodo_utc
 from app.models.auditoria import AuditoriaAcao, TipoAuditoria
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.estabelecimento import EstabelecimentoSaude
@@ -50,9 +51,10 @@ async def _contagem_usuarios_por_role(db: AsyncSession) -> dict[str, int]:
 
 
 async def _total_consultas_hoje(db: AsyncSession, data: date) -> dict[str, int]:
+    ini, fim = periodo_utc(data, data)  # dia no fuso padrão da plataforma
     result = await db.execute(
         select(Atendimento.status, func.count(Atendimento.id))
-        .where(cast(Atendimento.created_at, Date) == data)
+        .where(Atendimento.created_at >= ini, Atendimento.created_at < fim)
         .group_by(Atendimento.status)
     )
     contagens = {row[0] if isinstance(row[0], str) else row[0].value: row[1] for row in result.all()}
@@ -74,7 +76,7 @@ async def dashboard_plataforma(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Métricas agregadas de toda a plataforma — sem PII."""
-    hoje = date.today()
+    hoje = hoje_local()
 
     # Estabelecimentos
     total_estab = (await db.execute(select(func.count(EstabelecimentoSaude.id)))).scalar() or 0

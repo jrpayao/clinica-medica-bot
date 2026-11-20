@@ -1,7 +1,7 @@
 """Testes dos jobs de lembretes D-1 e H-2 (T32)."""
 
 import pytest
-from datetime import date, time, datetime, timedelta
+from datetime import UTC, date, time, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.workers.lembretes import (
@@ -49,10 +49,11 @@ def _mock_consulta(
 async def test_buscar_consultas_d1(mock_db):
     """RF: Busca consultas de amanha para lembrete D-1."""
     mock_result = MagicMock()
-    mock_result.scalars.return_value.all.return_value = [_mock_consulta()]
+    mock_result.unique.return_value.all.return_value = [(_mock_consulta(), "America/Sao_Paulo")]
     mock_db.execute = AsyncMock(return_value=mock_result)
 
-    consultas = await buscar_consultas_para_lembrete_d1(mock_db)
+    # 12:00 de 09/04 em Brasilia: a consulta de 10/04 e "amanha" no fuso da unidade
+    consultas = await buscar_consultas_para_lembrete_d1(mock_db, agora_utc=datetime(2026, 4, 9, 15, 0, tzinfo=UTC))
 
     assert len(consultas) == 1
     mock_db.execute.assert_called_once()
@@ -61,10 +62,13 @@ async def test_buscar_consultas_d1(mock_db):
 async def test_buscar_consultas_h2(mock_db):
     """RF: Busca consultas nas proximas 2 horas para lembrete H-2."""
     mock_result = MagicMock()
-    mock_result.scalars.return_value.all.return_value = [_mock_consulta()]
+    mock_result.unique.return_value.all.return_value = [(_mock_consulta(), "America/Sao_Paulo")]
     mock_db.execute = AsyncMock(return_value=mock_result)
 
-    consultas = await buscar_consultas_para_lembrete_h2(mock_db)
+    # 12:00 de 10/04 em Brasilia: a consulta das 14:30 esta a 2h30 (fora); as 13:00 estaria dentro
+    consultas = await buscar_consultas_para_lembrete_h2(mock_db, agora_utc=datetime(2026, 4, 10, 15, 0, tzinfo=UTC))
+    assert consultas == []
+    consultas = await buscar_consultas_para_lembrete_h2(mock_db, agora_utc=datetime(2026, 4, 10, 16, 0, tzinfo=UTC))
 
     assert len(consultas) == 1
 

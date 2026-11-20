@@ -18,6 +18,7 @@ from app.models.auditoria import AuditoriaAcao, TipoAuditoria
 from app.models.base import Base, TimestampMixin
 from app.models.cliente import Cliente, ModalidadePagamento
 from app.models.cliente_convenio import ClienteConvenio
+from app.models.config_plataforma import ConfigPlataforma
 from app.models.convenio import Convenio
 from app.models.convenio_plano import ConvenioPlano
 from app.models.especialidade import Especialidade
@@ -62,6 +63,7 @@ __all__ = [
     "Cliente",
     "ModalidadePagamento",
     "ClienteConvenio",
+    "ConfigPlataforma",
     "Convenio",
     "ConvenioPlano",
     "Especialidade",

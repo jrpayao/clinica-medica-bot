@@ -20,18 +20,18 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_estabelecimento_id_opcional, require_role
-from app.core.config import settings
 from app.core.database import get_db
-from app.core.tempo import agora_local, fuso_do_estabelecimento, hoje_local
+from app.core.tempo import agora_local, fuso_do_estabelecimento, hoje_local, periodo_utc
 from app.models.atendimento import Atendimento, AtendimentoStatus, AtendimentoUrgencia
 from app.models.especialidade import Especialidade
 from app.models.profissional import Profissional
 from app.models.cliente import Cliente
 from app.models.slot import Slot, SlotStatus
+from app.services.config_plataforma_service import obter_limites_billing
 from app.services.ia.billing import obter_custo_diario_total, obter_resumo_por_modelo
 
 log = structlog.get_logger(__name__)
@@ -193,9 +193,10 @@ async def admin_dashboard(
     hora_atual = agora_local(fuso).time()
 
     # ── Contagens de consultas ────────────────────────────────────
+    ini, fim = periodo_utc(data, data, fuso)
     q_status = (
         select(Atendimento.status, func.count(Atendimento.id))
-        .where(cast(Atendimento.created_at, Date) == data)
+        .where(Atendimento.created_at >= ini, Atendimento.created_at < fim)
         .group_by(Atendimento.status)
     )
     if est_id is not None:
@@ -212,7 +213,8 @@ async def admin_dashboard(
     q_urg = (
         select(func.count(Atendimento.id))
         .where(
-            cast(Atendimento.created_at, Date) == data,
+            Atendimento.created_at >= ini,
+            Atendimento.created_at < fim,
             Atendimento.urgencia.in_([AtendimentoUrgencia.ALTA, AtendimentoUrgencia.EMERGENCIA]),
             Atendimento.status != AtendimentoStatus.CANCELADA,
         )
@@ -231,12 +233,14 @@ async def admin_dashboard(
         db, data=data, hora_atual=hora_atual, estabelecimento_id=est_id
     )
 
+    limite_diario = (await obter_limites_billing(db))["daily_limit_usd"]
+
     # ── Alertas ───────────────────────────────────────────────────
     alertas = calcular_alertas(
         urgencias_criticas=urgencias_criticas,
         pendentes_confirmacao=0,          # sem query adicional por ora
         custo_atual=custo_atual,
-        daily_limit=settings.daily_limit_usd,
+        daily_limit=limite_diario,
     )
 
     log.info(
@@ -257,6 +261,6 @@ async def admin_dashboard(
         "proximas_consultas":       proximas,
         "alertas":                  alertas,
         "custo_ia_total":           custo_atual,
-        "limite_diario":            settings.daily_limit_usd,
+        "limite_diario":            limite_diario,
         "uso_modelos":              uso_modelos,
     }

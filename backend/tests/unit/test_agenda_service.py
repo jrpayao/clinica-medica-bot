@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.models.atendimento import AtendimentoStatus
 from app.models.slot import SlotStatus
@@ -65,7 +65,9 @@ async def test_agendar_consulta_sucesso(service, mock_db):
     )
     mock_db.refresh.side_effect = lambda obj: setattr(obj, "id", 1)
 
-    resultado = await service.agendar_consulta(dados, estabelecimento_id=1)
+    # A quota do plano tem teste proprio (integration/test_jobs_e_limites.py)
+    with patch.object(service, "_garantir_quota_de_consultas", AsyncMock()):
+        resultado = await service.agendar_consulta(dados, estabelecimento_id=1)
 
     # O horário é tomado por UPDATE condicional (não por atribuição em memória)
     assert any(

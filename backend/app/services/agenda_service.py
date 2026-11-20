@@ -92,7 +92,7 @@ class AgendaService:
         dados: AtendimentoCreate,
         estabelecimento_id: int,
     ) -> Atendimento:
-        """Cria agendamento reservando o slot."""
+        """Cria agendamento reservando o slot (respeita a quota mensal de consultas do plano)."""
         result = await self.db.execute(
             select(Slot).where(
                 Slot.id == dados.slot_id,
@@ -108,6 +108,8 @@ class AgendaService:
 
         if slot.status != SlotStatus.DISPONIVEL:
             raise SlotIndisponivelError("Esse horário acabou de ser ocupado")
+
+        await self._garantir_quota_de_consultas(estabelecimento_id)
 
         online = dados.modalidade == Modalidade.ONLINE
         if online and not slot.aceita_online:
@@ -146,6 +148,21 @@ class AgendaService:
             estabelecimento_id=estabelecimento_id,
         )
         return atendimento
+
+    async def _garantir_quota_de_consultas(self, estabelecimento_id: int) -> None:
+        """Aplica a quota mensal do plano em todos os canais (portal, chat, WhatsApp e recepção).
+
+        Levanta QuotaConsultasExcedidaError. Unidade sem licença não é barrada aqui: a validade da
+        licença é exigida nas rotas e a quota só existe para quem tem plano.
+        """
+        from app.models.licenca import Licenca
+        from app.services.licenca_service import LicencaService
+
+        plano = (
+            await self.db.execute(select(Licenca.plano).where(Licenca.estabelecimento_id == estabelecimento_id))
+        ).scalar_one_or_none()
+        if plano is not None:
+            await LicencaService(self.db).verificar_quota_consultas_mes(estabelecimento_id, plano)
 
     async def _garantir_referencias_da_unidade(
         self, dados: AtendimentoCreate, slot: Slot, estabelecimento_id: int
