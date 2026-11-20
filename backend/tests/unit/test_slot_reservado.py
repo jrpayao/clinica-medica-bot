@@ -54,7 +54,7 @@ def test_slot_reservado_em_e_nullable():
 # Worker de limpeza (T166: UPDATE condicional; cenarios com banco em tests/integration/test_reserva_atomica.py)
 # ============================================================
 
-async def test_limpar_slots_reservados_usa_um_update_condicional_e_comita():
+async def test_limpar_slots_reservados_usa_um_update_condicional():
     """Um unico UPDATE ... RETURNING solta so RESERVADO vencido e sem atendimento ativo."""
     from app.workers.slot_cleanup import _limpar_slots_reservados
 
@@ -62,16 +62,13 @@ async def test_limpar_slots_reservados_usa_um_update_condicional_e_comita():
     mock_result = MagicMock()
     mock_result.all.return_value = [(1,), (2,)]
     mock_session.execute.return_value = mock_result
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("app.workers.slot_cleanup.AsyncSessionLocal", return_value=mock_session):
-        count = await _limpar_slots_reservados()
+    count = await _limpar_slots_reservados(mock_session)
 
     assert count == 2
     mock_session.execute.assert_awaited_once()
     assert str(mock_session.execute.call_args.args[0]).lower().startswith("update slots")
-    mock_session.commit.assert_awaited_once()
+    mock_session.commit.assert_not_awaited()  # quem confirma e `executar`
 
 
 async def test_limpar_slots_reservados_retorna_zero_quando_nenhum():
@@ -82,10 +79,15 @@ async def test_limpar_slots_reservados_retorna_zero_quando_nenhum():
     mock_result = MagicMock()
     mock_result.all.return_value = []
     mock_session.execute.return_value = mock_result
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("app.workers.slot_cleanup.AsyncSessionLocal", return_value=mock_session):
-        count = await _limpar_slots_reservados()
+    count = await _limpar_slots_reservados(mock_session)
 
     assert count == 0
+
+
+def test_task_celery_roda_duas_vezes_no_mesmo_processo():
+    """I3: cada execucao abre o proprio engine; o pool global preso ao loop da 1a execucao quebrava a 2a."""
+    from app.workers.slot_cleanup import limpar_slots_reservados
+
+    assert limpar_slots_reservados() >= 0
+    assert limpar_slots_reservados() >= 0
