@@ -32,6 +32,7 @@ from app.api.v1.dependencies import (
     require_role,
 )
 from app.core.config import settings
+from app.core.ip import ip_do_cliente
 from app.core.database import get_db
 from app.models.teleconsulta import TipoDocumento
 from app.services import marca_sala_service
@@ -73,7 +74,7 @@ async def situacao(token: str, db: AsyncSession = Depends(get_db)) -> dict:
 @publico.post("/{token}/consentimento", summary="Aceitar o termo de teleconsulta")
 async def consentir(token: str, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     try:
-        await tele.registrar_consentimento(db, token, ip=request.client.host if request.client else None)
+        await tele.registrar_consentimento(db, token, ip=ip_do_cliente(request))
         await db.commit()
         return await tele.registrar_presenca(db, token)
     except tele.TeleconsultaNaoEncontradaError:

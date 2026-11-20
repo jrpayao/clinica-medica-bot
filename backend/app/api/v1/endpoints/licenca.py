@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_estabelecimento_id, get_current_user, require_role, require_staff
 from app.core.config import PLANO_QUOTAS
+from app.core.ip import ip_do_cliente
 from app.core.database import get_db
 from app.schemas.licenca import AdminLicencaUpdate, LicencaResponse, PlanoQuotaInfo
 from app.services.licenca_service import (
@@ -123,7 +124,7 @@ async def gerenciar_licenca(
         entidade="licenca",
         entidade_id=licenca.id,
         detalhes={"status": licenca.status.value, "plano": licenca.plano},
-        ip_origem=request.client.host if request.client else None,
+        ip_origem=ip_do_cliente(request),
     )
     await db.commit()
 

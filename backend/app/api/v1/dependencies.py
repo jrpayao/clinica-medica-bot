@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import cache
+from app.core.ip import ip_do_cliente
 from app.core.database import get_db
 from app.core.redis import get_redis
 from app.core.security import verify_token
@@ -427,7 +428,7 @@ async def registrar_acesso_clinica(
     except ValueError:
         return
 
-    ip = request.client.host if request.client else None
+    ip = ip_do_cliente(request)
     service = AuditoriaService(db)
     await service.registrar(
         acao=TipoAuditoria.ACESSO_CLINICA,

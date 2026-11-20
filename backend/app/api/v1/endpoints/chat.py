@@ -20,6 +20,7 @@ from app.api.v1.dependencies import (
     validar_licenca_do_estabelecimento,
 )
 from app.core.config import PLANO_QUOTAS, settings
+from app.core.ip import ip_do_cliente
 from app.core.database import AsyncSessionLocal, get_db
 from app.core.redis import get_redis_client  # noqa: E402
 from app.models.estabelecimento import EstabelecimentoSaude
@@ -73,7 +74,7 @@ async def criar_sessao(
         )
     redis = get_redis_client()
     # Limite por IP: sessao e anonima e cada uma grava no banco e no Redis
-    ip = request.client.host if request.client else "desconhecido"
+    ip = ip_do_cliente(request) or "desconhecido"
     if await limites_chat.sessoes_excedidas(redis, ip):
         log.warning("chat_limite_sessoes_ip", ip=ip)
         raise HTTPException(

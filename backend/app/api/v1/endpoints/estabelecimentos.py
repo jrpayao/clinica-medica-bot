@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Annotated
 
 from app.api.v1.dependencies import get_current_user, require_estabelecimento, require_role
+from app.core.ip import ip_do_cliente
 from app.core.database import get_db
 from app.core.security import create_access_token
 from app.schemas.estabelecimento import (
@@ -186,7 +187,7 @@ async def selecionar_estabelecimento(
         entidade="estabelecimento",
         entidade_id=dados.estabelecimento_id,
         detalhes={"estabelecimento": est.nome},
-        ip_origem=request.client.host if request.client else None,
+        ip_origem=ip_do_cliente(request),
     )
     await db.commit()
 
