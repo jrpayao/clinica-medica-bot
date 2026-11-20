@@ -73,7 +73,7 @@ async def marca_da_sala(db: AsyncSession, conference_fqn: str | None, base_url: 
     """Marca que o Jitsi aplica na sala. `base_url` é o endereço público desta API (para o link do logo)."""
     sala = nome_da_sala(conference_fqn)
     marca = marca_da_plataforma()
-    if sala and await _logo_da_unidade_da_sala(db, sala):
+    if base_url and sala and await _logo_da_unidade_da_sala(db, sala):
         marca["logoImageUrl"] = f"{base_url.rstrip('/')}/v1/salas/{sala}/logo.png"
     return marca
 

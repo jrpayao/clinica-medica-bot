@@ -248,16 +248,22 @@ async def situacao_do_paciente(db: AsyncSession, token: str, agora=agora_local) 
     inicio = datetime.combine(slot.data, slot.hora_inicio)
     abre = inicio - timedelta(minutes=ENTRADA_ANTECIPADA_MIN)
     consentiu = sala.consentimento_em is not None
+    fim = datetime.combine(slot.data, slot.hora_fim)
+    agora_unidade = agora(fuso_valido(unidade.timezone))
+    sala_vencida = agora_unidade > fim + timedelta(hours=settings.teleconsulta_sala_horas_apos_fim)
+    documentos_vencidos = agora_unidade > fim + timedelta(days=settings.teleconsulta_documentos_dias)
 
     if atendimento.status in _CANCELADOS:
         situacao = "CANCELADA"
     elif atendimento.status in _ENCERRADOS:
         situacao = "ENCERRADA"
+    elif sala_vencida and atendimento.status != AtendimentoStatus.EM_ATENDIMENTO:
+        situacao = "ENCERRADA"  # link antigo: não marca presença nem abre a sala
     elif not consentiu:
         situacao = "AGUARDANDO_CONSENTIMENTO"
     elif atendimento.status == AtendimentoStatus.EM_ATENDIMENTO:
         situacao = "EM_ANDAMENTO"
-    elif agora(fuso_valido(unidade.timezone)) < abre:
+    elif agora_unidade < abre:
         situacao = "CEDO"
     else:
         situacao = "SALA_DE_ESPERA"
@@ -276,7 +282,7 @@ async def situacao_do_paciente(db: AsyncSession, token: str, agora=agora_local) 
         "sala_url": url_da_sala(sala.sala, primeiro_nome) if situacao == "EM_ANDAMENTO" else None,
         "documentos": (
             [_doc_resumido(d) for d in await _documentos(db, atendimento.id)]
-            if situacao in ("EM_ANDAMENTO", "ENCERRADA")
+            if situacao in ("EM_ANDAMENTO", "ENCERRADA") and not documentos_vencidos
             else []
         ),
     }
@@ -321,8 +327,14 @@ async def registrar_presenca(db: AsyncSession, token: str, agora=agora_local) ->
     return situacao
 
 
-async def pdf_do_documento_do_paciente(db: AsyncSession, token: str, documento_id: int) -> tuple[bytes, str]:
+async def pdf_do_documento_do_paciente(
+    db: AsyncSession, token: str, documento_id: int, agora=agora_local
+) -> tuple[bytes, str]:
     sala = await _por_token(db, token)
+    _, slot, _, _, unidade, _ = await _contexto(db, sala.atendimento_id)
+    fim = datetime.combine(slot.data, slot.hora_fim)
+    if agora(fuso_valido(unidade.timezone)) > fim + timedelta(days=settings.teleconsulta_documentos_dias):
+        raise TeleconsultaNaoEncontradaError("O prazo para baixar documentos por este link terminou")
     return await _pdf(db, documento_id, atendimento_id=sala.atendimento_id)
 
 

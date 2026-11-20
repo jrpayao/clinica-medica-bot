@@ -129,8 +129,10 @@ async def test_logo_de_sala_sem_logo_ou_desconhecida_e_none(db_session):
 
 # ── API ─────────────────────────────────────────────────────────────────────
 
-async def test_api_publica_entrega_a_marca_ao_jitsi_com_cors(db_session, async_client):
+async def test_api_publica_entrega_a_marca_ao_jitsi_com_cors(db_session, async_client, monkeypatch):
     from app.main import app
+
+    monkeypatch.setattr(settings, "api_public_url", "https://api.medbot.test")
 
     _, sala = await _sala(db_session)
     cors = next(m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware")
@@ -159,3 +161,27 @@ def test_origens_liberadas_incluem_o_servidor_de_video():
     origens = origens_permitidas()                       # conftest aponta o Jitsi para https://meet.jit.si
     assert origens[-1] == "https://meet.jit.si"
     assert set(settings.allowed_origins) <= set(origens)
+
+
+async def test_endpoint_da_marca_ignora_o_host_da_requisicao(async_client, db_session, monkeypatch):
+    _, sala = await _sala(db_session)
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "api_public_url", "https://api.medbot.test")
+
+    r = await async_client.get(
+        "/v1/salas/marca", params={"conferenceFqn": f"{sala.sala}@muc.meet.jitsi"}, headers={"Host": "evil.example"}
+    )
+
+    assert r.json()["logoImageUrl"] == f"https://api.medbot.test/v1/salas/{sala.sala}/logo.png"
+
+
+async def test_endpoint_da_marca_sem_url_configurada_fora_do_debug_nao_usa_o_host(async_client, db_session, monkeypatch):
+    _, sala = await _sala(db_session)
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "api_public_url", "")
+
+    r = await async_client.get(
+        "/v1/salas/marca", params={"conferenceFqn": sala.sala}, headers={"Host": "evil.example"}
+    )
+
+    assert "evil.example" not in r.text

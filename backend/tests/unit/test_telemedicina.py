@@ -445,3 +445,31 @@ def test_pdf_de_receita_longa_quebra_pagina_e_assina_uma_vez_so():
     assert paginas >= 2
     assert "Medicamento 10 500 mg" in texto
     assert texto.count("CRM 12345") == 1
+
+
+async def test_link_antigo_nao_faz_check_in_nem_abre_a_sala(db_session):
+    _, _, _, atendimento, sala = await _online(db_session)
+    await tele.registrar_consentimento(db_session, sala.token_paciente, ip=None)
+
+    s = await tele.registrar_presenca(db_session, sala.token_paciente, agora=_relogio(INICIO + timedelta(days=3)))
+
+    assert s["situacao"] == "ENCERRADA"
+    assert atendimento.status == AtendimentoStatus.AGENDADA
+
+
+async def test_documento_so_baixa_pelo_link_dentro_do_prazo(db_session):
+    est, prof, _, atendimento, sala = await _online(db_session, status=AtendimentoStatus.EM_ATENDIMENTO)
+    doc = await tele.emitir_documento(
+        db_session, atendimento.id, prof.id, est.id, TipoDocumento.ATESTADO, {"dias": 1}
+    )
+    atendimento.status = AtendimentoStatus.REALIZADA
+    await db_session.flush()
+
+    dentro = INICIO + timedelta(days=10)
+    fora = INICIO + timedelta(days=45)
+    pdf, _ = await tele.pdf_do_documento_do_paciente(db_session, sala.token_paciente, doc.id, agora=_relogio(dentro))
+    assert pdf.startswith(b"%PDF")
+    with pytest.raises(tele.TeleconsultaNaoEncontradaError):
+        await tele.pdf_do_documento_do_paciente(db_session, sala.token_paciente, doc.id, agora=_relogio(fora))
+    s = await tele.situacao_do_paciente(db_session, sala.token_paciente, agora=_relogio(fora))
+    assert s["documentos"] == []

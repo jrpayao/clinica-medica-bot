@@ -80,6 +80,14 @@ class Settings(BaseSettings):
     jitsi_app_id: str = ""       # com app_id + app_secret, as salas exigem JWT (Jitsi proprio)
     jitsi_app_secret: str = ""
     portal_url: str = "http://localhost:4200"
+    # Link do paciente: a sala aceita entrada ate N horas depois do fim do horario; os documentos
+    # (receita/atestado) ficam baixaveis pelo link por N dias depois do fim da consulta
+    teleconsulta_sala_horas_apos_fim: int = 4
+    teleconsulta_documentos_dias: int = 30
+    # URL publica da API (usada onde o Host da requisicao nao e confiavel, ex.: logo da sala Jitsi)
+    api_public_url: str = ""
+    # So com proxy reverso confiavel (CapRover/Nginx): usa o primeiro IP de X-Forwarded-For como IP do cliente
+    trusted_proxy: bool = False
 
     # Observabilidade
     metrics_token: str = ""          # se definido, GET /metrics exige Authorization: Bearer <token>

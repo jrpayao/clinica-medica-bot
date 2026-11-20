@@ -31,6 +31,7 @@ from app.api.v1.dependencies import (
     require_estabelecimento,
     require_role,
 )
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.teleconsulta import TipoDocumento
 from app.services import marca_sala_service
@@ -303,13 +304,20 @@ async def exemplo(_: _Gestor, unidade: _Unidade, db: AsyncSession = Depends(get_
 
 # ── Marca da sala de vídeo (T158) ──────────────────────────────────────────────
 
+def _base_publica(request: Request) -> str:
+    """Endereço público da API para o link do logo. O Host da requisição é forjável: só vale em dev."""
+    if settings.api_public_url:
+        return settings.api_public_url
+    return str(request.base_url) if settings.debug else ""
+
+
 @salas.get("/marca", summary="Marca da sala de vídeo (lida pelo Jitsi ao entrar)")
 async def marca_da_sala(
     request: Request,
     conferenceFqn: str | None = None,  # noqa: N803 — nome do parâmetro definido pelo Jitsi
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    return await marca_sala_service.marca_da_sala(db, conferenceFqn, base_url=str(request.base_url))
+    return await marca_sala_service.marca_da_sala(db, conferenceFqn, base_url=_base_publica(request))
 
 
 @salas.get("/{sala}/logo.png", summary="Logo da unidade para a sala de vídeo")
