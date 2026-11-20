@@ -36,7 +36,7 @@ from app.services.ia.state_machine import (
     estado_inicial,
     pode_transitar,
 )
-from app.services.ia.triagem import MENSAGEM_EMERGENCIA, detectar_emergencia
+from app.services.ia.triagem import classificar_emergencia, mensagem_da_emergencia
 
 log = structlog.get_logger(__name__)
 
@@ -624,20 +624,26 @@ class ChatService:
         especialidades_sessao: list[str] = session_data.get("especialidades", [])
         convenios_sessao: list[dict] = session_data.get("convenios") or []
 
-        # 2. REGRA DE OURO: emergencia sempre verificada ANTES do LLM
-        if detectar_emergencia(mensagem):
+        # 2. REGRA DE OURO: emergencia sempre verificada ANTES do LLM e persistente na sessao
+        categoria = classificar_emergencia(mensagem)
+        if categoria or session_data.get("emergencia_bloqueada"):
+            categoria = categoria or session_data.get("emergencia_categoria")
+            texto_emergencia = mensagem_da_emergencia(categoria)
             log.warning(
                 "emergencia_detectada_chat",
                 token=session_token[:8] + "...",
                 estado=estado_atual,
             )
             mensagens.append({"role": "user", "content": mensagem})
-            mensagens.append({"role": "assistant", "content": MENSAGEM_EMERGENCIA})
+            mensagens.append({"role": "assistant", "content": texto_emergencia})
             session_data["mensagens"] = mensagens
+            # a sessao fica bloqueada para qualquer agendamento ate ser encerrada
+            session_data["emergencia_bloqueada"] = True
+            session_data["emergencia_categoria"] = categoria
             await self._salvar_sessao(session_token, session_data)
 
             return {
-                "resposta": MENSAGEM_EMERGENCIA,
+                "resposta": texto_emergencia,
                 "estado": estado_atual,
                 "emergencia": True,
                 "sessao_expirada": False,
@@ -911,10 +917,24 @@ class ChatService:
         await self._salvar_sessao(session_token, session_data)
         return {"resposta": resposta, "estado": estado, "emergencia": False, "sessao_expirada": False, **extras}
 
+    @staticmethod
+    def _bloqueio_emergencia(session_data: dict) -> dict | None:
+        """Defesa em profundidade: sessao com emergencia nunca agenda."""
+        if not session_data.get("emergencia_bloqueada"):
+            return None
+        return {
+            "resposta": mensagem_da_emergencia(session_data.get("emergencia_categoria")),
+            "estado": session_data.get("estado", ChatEstado.START),
+            "emergencia": True,
+            "sessao_expirada": False,
+        }
+
     async def _processar_oferta_fila(
         self, session_token: str, session_data: dict, mensagem: str, dados_coletados: dict, mensagens: list
     ) -> dict:
         """Resposta ao convite para a lista de espera."""
+        if (bloqueio := self._bloqueio_emergencia(session_data)) is not None:
+            return bloqueio
         session_data["dados_coletados"] = dados_coletados
         texto = mensagem.lower().strip()
         aceita = texto.startswith("sim") or any(p in texto for p in ("entrar", "quero", "pode", "aceito"))
@@ -1063,6 +1083,8 @@ class ChatService:
         mensagens: list,
     ) -> dict:
         """Usuário selecionou um slot. Pede telefone de contato."""
+        if (bloqueio := self._bloqueio_emergencia(session_data)) is not None:
+            return bloqueio
         try:
             slot_id = int(mensagem.split(":")[1])
         except (IndexError, ValueError):
@@ -1122,6 +1144,8 @@ class ChatService:
         mensagens: list,
     ) -> dict:
         """Coleta CPF, telefone e e-mail, um por vez."""
+        if (bloqueio := self._bloqueio_emergencia(session_data)) is not None:
+            return bloqueio
         step = dados_coletados.get("contato_step", "cpf")
         extras: dict = {}
 
@@ -1261,6 +1285,8 @@ class ChatService:
         mensagens: list,
     ) -> dict:
         """Cria o agendamento no banco após confirmação do usuário."""
+        if (bloqueio := self._bloqueio_emergencia(session_data)) is not None:
+            return bloqueio
         from app.models.atendimento import AtendimentoCanal
         from app.models.teleconsulta import Modalidade
         from app.models.cliente import Cliente, ModalidadePagamento

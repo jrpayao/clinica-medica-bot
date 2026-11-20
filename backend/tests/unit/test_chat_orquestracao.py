@@ -201,7 +201,7 @@ async def test_triagem_usa_modelo_medico(service, mock_redis):
         return llm
 
     with patch.object(service, "_criar_llm", side_effect=capturar_modelo):
-        await service.processar_mensagem("test-token", "sinto pressao no peito")
+        await service.processar_mensagem("test-token", "sinto tontura e cansaço ha dias")
 
     from app.core.config import settings
     assert modelos_usados[0] == settings.model_medico

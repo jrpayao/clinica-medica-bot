@@ -134,18 +134,6 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
 # Features para billing
 FEATURES: list[str] = ["TRIAGEM", "AGENDAMENTO", "RAG", "RESUMO", "GERAL"]
 
-# Deteccao de emergencia — prioridade absoluta
-EMERGENCY_KEYWORDS: list[str] = [
-    "dor no peito",
-    "falta de ar",
-    "nao consigo respirar",
-    "desmaiei",
-    "perda de consciencia",
-    "paralisia",
-    "AVC",
-    "derrame",
-    "convulsao",
-    "sangramento intenso",
-]
+# Deteccao de emergencia: lista de padroes em app/services/ia/triagem.py (T165)
 
 
