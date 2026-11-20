@@ -46,7 +46,7 @@
             [disabled]="carregando() || cpfNumerosOnly.length < 11"
           >
             @if (carregando()) { <span class="spinner"></span> }
-            {{ carregando() ? 'Enviando...' : 'Receber código SMS' }}
+            {{ carregando() ? 'Enviando...' : 'Receber código no WhatsApp' }}
           </button>
         </form>
       }

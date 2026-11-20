@@ -500,3 +500,73 @@ def test_hash_do_codigo_nao_e_o_proprio_codigo_e_depende_do_dono():
     assert um != "123456" and len(um) == 64
     assert um != auth_service.hash_codigo("123456", 2, "12345678901")
     assert um == auth_service.hash_codigo("123456", 1, "12345678901")
+
+
+# ── Fix round 1: tempo de resposta e robustez ───────────────────────────────
+
+async def test_pedido_nao_aguarda_o_envio_pelo_provedor(db_session, redis, monkeypatch):
+    """O envio roda como tarefa de fundo: o serviço devolve sem chamar o provedor."""
+    from fastapi import BackgroundTasks
+
+    envios = Caixa()
+    monkeypatch.setattr(auth_service.mensageria, "enviar_whatsapp", envios)
+    est = await criar_estabelecimento(db_session)
+    cliente = await criar_cliente(db_session, est)
+    fundo = BackgroundTasks()
+
+    await auth_service.AuthService(db_session, redis).solicitar_codigo_sms(cliente.cpf, est.id, fundo)
+
+    assert envios.enviadas == [] and len(fundo.tasks) == 1
+    await fundo()
+    assert len(envios.enviadas) == 1
+
+
+async def test_cpf_desconhecido_faz_o_mesmo_trabalho_no_redis_e_nao_agenda_envio(db_session, redis, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    monkeypatch.setattr(auth_service.mensageria, "enviar_whatsapp", Caixa())
+    est = await criar_estabelecimento(db_session)
+    fundo = BackgroundTasks()
+
+    await auth_service.AuthService(db_session, redis).solicitar_codigo_sms(cpf_valido(), est.id, fundo)
+
+    assert fundo.tasks == []
+    assert any(k.startswith("login:isca:") for k in redis.dados)
+    assert not any(k.startswith("login:codigo:") for k in redis.dados)
+
+
+async def test_falha_do_provedor_na_tarefa_de_fundo_nao_propaga(monkeypatch):
+    async def quebra(*_):
+        raise RuntimeError("provedor fora")
+
+    monkeypatch.setattr(auth_service.mensageria, "enviar_whatsapp", quebra)
+
+    await auth_service._enviar_codigo("11988887777", "oi")
+
+
+async def test_desativar_usuario_com_redis_fora_do_ar_nao_da_500():
+    class Quebrado:
+        async def incr(self, *_):
+            raise ConnectionError("fora")
+
+    await sessao_token.invalidar_tokens(Quebrado(), "1")
+
+
+async def test_contador_de_janela_define_ttl_na_mesma_transacao(redis):
+    from app.services.ia.limites_chat import contar_na_janela
+
+    assert [await contar_na_janela(redis, "k", 60) for _ in range(3)] == [1, 2, 3]
+    assert redis.ttl["k"] == 60
+
+
+async def test_codigo_certo_so_e_consumido_uma_vez(db_session, redis, caixa):
+    est = await criar_estabelecimento(db_session)
+    cliente = await criar_cliente(db_session, est)
+    servico = auth_service.AuthService(db_session, redis)
+    await servico.solicitar_codigo_sms(cliente.cpf, est.id)
+    codigo = _codigo_enviado(caixa)
+
+    await servico.verificar_codigo_sms(cliente.cpf, est.id, codigo)
+
+    with pytest.raises(auth_service.CodigoInvalidoError):
+        await servico.verificar_codigo_sms(cliente.cpf, est.id, codigo)

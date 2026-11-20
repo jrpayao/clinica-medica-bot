@@ -201,14 +201,46 @@ class RedisFalso:
         self.dados[chave] = str(total)
         return total
 
-    async def expire(self, chave: str, segundos: int) -> bool:
+    async def expire(self, chave: str, segundos: int, nx: bool = False) -> bool:
+        if nx and self.ttl.get(chave) is not None:
+            return False
         self.ttl[chave] = segundos
         return chave in self.dados
+
+    async def getdel(self, chave: str):
+        self.ttl.pop(chave, None)
+        return self.dados.pop(chave, None)
+
+    def pipeline(self, transaction: bool = True):
+        return _PipelineFalso(self)
 
     async def delete(self, *chaves: str):
         for chave in chaves:
             self.dados.pop(chave, None)
         return len(chaves)
+
+
+class _PipelineFalso:
+    """Pipeline do RedisFalso: enfileira incr/expire e executa em sequência."""
+
+    def __init__(self, redis: "RedisFalso") -> None:
+        self._redis = redis
+        self._fila: list = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    def incr(self, chave: str):
+        self._fila.append(self._redis.incr(chave))
+
+    def expire(self, chave: str, segundos: int, nx: bool = False):
+        self._fila.append(self._redis.expire(chave, segundos, nx=nx))
+
+    async def execute(self):
+        return [await op for op in self._fila]
 
 
 class Caixa:

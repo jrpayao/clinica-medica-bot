@@ -208,6 +208,7 @@ async def get_estabelecimento_id_chat(
     credentials: Annotated[
         HTTPAuthorizationCredentials | None, Depends(security_scheme_opcional)
     ],
+    redis=Depends(get_redis),
 ) -> int | None:
     """Dependency opcional para o endpoint de criação de sessão de chat.
 
@@ -224,6 +225,13 @@ async def get_estabelecimento_id_chat(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token invalido ou expirado",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if await sessao_token.token_revogado(redis, payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessao encerrada. Faca login novamente.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

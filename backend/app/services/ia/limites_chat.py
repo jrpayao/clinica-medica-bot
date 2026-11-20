@@ -27,11 +27,13 @@ _HORA = 3600
 async def contar_na_janela(redis, chave: str, janela: int = _HORA) -> int:
     """Incrementa o contador da chave (janela fixa) e devolve o total; 0 se o Redis falhar."""
     try:
-        total = await redis.incr(chave)
+        # INCR + EXPIRE NX na mesma transação: a chave nunca fica sem TTL se o processo cair no meio
+        async with redis.pipeline(transaction=True) as pipe:
+            pipe.incr(chave)
+            pipe.expire(chave, janela, nx=True)
+            total, _ = await pipe.execute()
         if not isinstance(total, int):
             return 0
-        if total == 1:
-            await redis.expire(chave, janela)
         return total
     except Exception as erro:
         log.warning("limite_chat_redis_indisponivel", erro=str(erro)[:200])

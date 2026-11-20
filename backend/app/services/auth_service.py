@@ -4,6 +4,7 @@ import secrets
 
 import redis.asyncio as aioredis
 import structlog
+from fastapi import BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +54,16 @@ def cliente_id_do_sub(sub: object) -> int | None:
     return int(numero) if numero.isdigit() else None
 
 
+async def _enviar_codigo(telefone: str, mensagem: str) -> None:
+    """Envio do código; roda depois da resposta e nunca propaga erro (nada de log do texto)."""
+    try:
+        enviado = await mensageria.enviar_whatsapp(telefone, mensagem)
+    except Exception as erro:
+        log.warning("login_codigo_envio_falhou", erro=type(erro).__name__)
+        return
+    log.info("login_codigo_enviado", enviado=bool(enviado))
+
+
 class AuthService:
     def __init__(self, db: AsyncSession, redis: aioredis.Redis) -> None:
         self.db = db
@@ -69,7 +80,9 @@ class AuthService:
             )
         ).scalar_one_or_none()
 
-    async def solicitar_codigo_sms(self, cpf: str, estabelecimento_id: int) -> dict[str, str | int]:
+    async def solicitar_codigo_sms(
+        self, cpf: str, estabelecimento_id: int, background: BackgroundTasks | None = None
+    ) -> dict[str, str | int]:
         """Envia por WhatsApp o código de 6 dígitos ao telefone do cadastro.
 
         A resposta é a mesma para CPF cadastrado ou não (não revela existência) e nunca traz o
@@ -86,20 +99,32 @@ class AuthService:
         resposta: dict[str, str | int] = {"mensagem": MSG_PEDIDO, "ttl_segundos": CODIGO_TTL}
 
         cliente = await self._cliente_da_unidade(cpf, estabelecimento_id)
-        if cliente is None or mensageria.normalizar_telefone(cliente.telefone) is None:
+        codigo = f"{secrets.randbelow(1000000):06d}"
+        destinatario = (
+            cliente.telefone
+            if cliente is not None and mensageria.normalizar_telefone(cliente.telefone) is not None
+            else None
+        )
+        # Mesmo trabalho (hash + escrita no Redis) para CPF cadastrado ou não, e o envio pelo
+        # WhatsApp fica fora do caminho da requisição: o tempo de resposta não revela o cadastro.
+        if destinatario is not None:
+            chave = f"login:codigo:{estabelecimento_id}:{cpf}"
+            chave_tentativas = f"login:tentativas:{estabelecimento_id}:{cpf}"
+        else:
+            chave = f"login:isca:{estabelecimento_id}:{cpf}"
+            chave_tentativas = f"login:isca:tentativas:{estabelecimento_id}:{cpf}"
+        await self.redis.set(chave, hash_codigo(codigo, estabelecimento_id, cpf), ex=CODIGO_TTL)
+        await self.redis.delete(chave_tentativas)
+
+        if destinatario is None:
             log.info("login_codigo_sem_destinatario", estabelecimento_id=estabelecimento_id)
             return resposta
 
-        codigo = f"{secrets.randbelow(1000000):06d}"
-        chave = f"login:codigo:{estabelecimento_id}:{cpf}"
-        await self.redis.set(chave, hash_codigo(codigo, estabelecimento_id, cpf), ex=CODIGO_TTL)
-        await self.redis.delete(f"login:tentativas:{estabelecimento_id}:{cpf}")
-
-        enviado = await mensageria.enviar_whatsapp(
-            cliente.telefone,
-            f"Seu código de acesso é {codigo}. Vale por 5 minutos. Não compartilhe com ninguém.",
-        )
-        log.info("login_codigo_enviado", cliente_id=cliente.id, enviado=bool(enviado))
+        mensagem = f"Seu código de acesso é {codigo}. Vale por 5 minutos. Não compartilhe com ninguém."
+        if background is not None:
+            background.add_task(_enviar_codigo, destinatario, mensagem)
+        else:
+            await _enviar_codigo(destinatario, mensagem)
         return resposta
 
     async def verificar_codigo_sms(self, cpf: str, estabelecimento_id: int, codigo: str) -> dict[str, str]:
@@ -126,7 +151,11 @@ class AuthService:
                 await self.redis.delete(chave, chave_tentativas)
             raise CodigoInvalidoError(MSG_CODIGO_INVALIDO)
 
-        await self.redis.delete(chave, chave_tentativas)
+        # Consumo atômico: de duas verificações simultâneas com o código certo, só uma o leva
+        consumido = await self.redis.getdel(chave)
+        await self.redis.delete(chave_tentativas)
+        if consumido is None or not hmac.compare_digest(str(consumido), str(esperado)):
+            raise CodigoInvalidoError(MSG_CODIGO_INVALIDO)
 
         cliente = await self._cliente_da_unidade(cpf, estabelecimento_id)
         if cliente is None:

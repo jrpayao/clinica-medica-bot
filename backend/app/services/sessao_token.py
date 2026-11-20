@@ -29,8 +29,8 @@ async def invalidar_tokens(redis, sub: str) -> None:
     try:
         await redis.incr(chave_versao(sub))
     except Exception as erro:
+        # Não derruba a requisição de quem desativou: o refresh ainda confere o banco
         log.error("invalidar_tokens_falhou", erro=str(erro)[:200])
-        raise
 
 
 async def token_revogado(redis, payload: dict) -> bool:

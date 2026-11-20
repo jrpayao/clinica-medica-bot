@@ -1,6 +1,6 @@
 import redis.asyncio as aioredis
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -41,11 +41,12 @@ def get_auth_service(
 )
 async def solicitar_sms(
     dados: SMSRequestSchema,
+    background: BackgroundTasks,
     service: AuthService = Depends(get_auth_service),
 ) -> SMSResponse:
     """Envia o codigo de 6 digitos ao WhatsApp cadastrado. Resposta igual para CPF desconhecido; 3 pedidos/15 min."""
     try:
-        resultado = await service.solicitar_codigo_sms(dados.cpf, dados.estabelecimento_id)
+        resultado = await service.solicitar_codigo_sms(dados.cpf, dados.estabelecimento_id, background)
         return SMSResponse(**resultado)
     except RateLimitError as e:
         raise HTTPException(
