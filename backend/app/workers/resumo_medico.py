@@ -16,7 +16,7 @@ from app.models.estabelecimento import EstabelecimentoSaude
 from app.models.profissional import Profissional
 from app.models.slot import Slot
 from app.services.ia.resumo_triagem import texto_do_resumo
-from app.services.mensageria import enviar_whatsapp
+from app.services.mensageria import enviar_whatsapp, instancia_da_unidade
 from app.services.notificacao_service import enviar_email
 from app.workers.celery_app import celery_app
 
@@ -85,7 +85,9 @@ async def enviar_resumos_pendentes(
             f"Resumo da triagem pelo chat:\n{resumo}\n\n"
             "Este resumo traz apenas o relato do paciente e não substitui a sua avaliação."
         )
-        ok_wa = bool(profissional.telefone) and await enviar_wa(profissional.telefone, texto)
+        ok_wa = bool(profissional.telefone) and await enviar_wa(
+            profissional.telefone, texto, instancia=await instancia_da_unidade(db, atendimento.estabelecimento_id)
+        )
         ok_mail = bool(profissional.email) and await enviar_mail(
             profissional.email,
             f"Resumo de triagem — atendimento das {hora}",

@@ -60,13 +60,14 @@ def extrair_mensagem_evolution(payload: dict) -> dict | None:
 async def enviar_mensagem_whatsapp(
     telefone: str,
     mensagem: str,
+    instancia: str | None = None,
 ) -> bool:
     """Envia mensagem de texto via Evolution API.
 
     Returns:
         True se enviada com sucesso, False caso contrario.
     """
-    url = f"{settings.evolution_api_url}/message/sendText/{settings.whatsapp_instance}"
+    url = f"{settings.evolution_api_url}/message/sendText/{instancia or settings.whatsapp_instance}"
 
     headers = {
         "Content-Type": "application/json",

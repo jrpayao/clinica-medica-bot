@@ -110,7 +110,7 @@ async def test_avaliacao_e_pedida_24h_depois_do_atendimento(db_session):
     assert prof.nome in wa.textos[0]
     assert "1 a 5" in wa.textos[0]
     assert atendimento.avaliacao_solicitada_em is not None
-    assert await obter_pendencia(redis, paciente.telefone) == {
+    assert await obter_pendencia(redis, paciente.telefone, atendimento.estabelecimento_id) == {
         "tipo": "avaliacao", "atendimento_id": atendimento.id, "estabelecimento_id": atendimento.estabelecimento_id,
     }
 
@@ -164,7 +164,8 @@ async def test_pedido_espera_se_o_cliente_tem_outra_pergunta_em_aberto(db_sessio
     """Não atropela uma oferta de horário que o cliente ainda está respondendo."""
     _, _, paciente, atendimento = await _realizado(db_session)
     redis, wa = RedisFalso(), Caixa()
-    await registrar_pendencia(redis, paciente.telefone, {"tipo": "fila", "fila_id": 1}, ttl=60)
+    await registrar_pendencia(redis, paciente.telefone, {"tipo": "fila", "fila_id": 1}, ttl=60,
+        estabelecimento_id=atendimento.estabelecimento_id)
 
     await nas_unidades_do_teste(solicitar_avaliacoes, db_session, redis, agora_utc=AGORA, enviar=wa)
 

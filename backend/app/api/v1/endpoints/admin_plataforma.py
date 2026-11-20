@@ -10,7 +10,8 @@ from datetime import date, datetime
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -200,3 +201,38 @@ async def listar_auditoria(
         }
         for evento in eventos
     ]
+
+
+class InstanciaWhatsAppRequest(BaseModel):
+    instancia: str | None = Field(None, min_length=1, max_length=100)
+
+
+@router.put(
+    "/estabelecimentos/{estabelecimento_id}/whatsapp-instance",
+    summary="Define ou limpa a instancia de WhatsApp da unidade",
+    dependencies=[Depends(require_role(_ROLE_GLOBAL))],
+)
+async def definir_instancia_whatsapp(
+    estabelecimento_id: int,
+    dados: InstanciaWhatsAppRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Liga o webhook do WhatsApp a uma unidade. Unica por unidade (409 se ja usada). Somente ADMIN_GLOBAL."""
+    est = await db.get(EstabelecimentoSaude, estabelecimento_id)
+    if est is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Estabelecimento nao encontrado")
+    if dados.instancia is not None:
+        outro = (
+            await db.execute(
+                select(EstabelecimentoSaude.id).where(
+                    EstabelecimentoSaude.whatsapp_instance == dados.instancia,
+                    EstabelecimentoSaude.id != estabelecimento_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if outro is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Instancia ja usada por outra unidade")
+    est.whatsapp_instance = dados.instancia
+    await db.flush()
+    log.info("whatsapp_instancia_definida", unidade=estabelecimento_id, definida=dados.instancia is not None)
+    return {"estabelecimento_id": est.id, "whatsapp_instance": est.whatsapp_instance}

@@ -54,10 +54,10 @@ def cliente_id_do_sub(sub: object) -> int | None:
     return int(numero) if numero.isdigit() else None
 
 
-async def _enviar_codigo(telefone: str, mensagem: str) -> None:
+async def _enviar_codigo(telefone: str, mensagem: str, instancia: str | None = None) -> None:
     """Envio do código; roda depois da resposta e nunca propaga erro (nada de log do texto)."""
     try:
-        enviado = await mensageria.enviar_whatsapp(telefone, mensagem)
+        enviado = await mensageria.enviar_whatsapp(telefone, mensagem, instancia=instancia)
     except Exception as erro:
         log.warning("login_codigo_envio_falhou", erro=type(erro).__name__)
         return
@@ -121,10 +121,11 @@ class AuthService:
             return resposta
 
         mensagem = f"Seu código de acesso é {codigo}. Vale por 5 minutos. Não compartilhe com ninguém."
+        instancia = await mensageria.instancia_da_unidade(self.db, estabelecimento_id)
         if background is not None:
-            background.add_task(_enviar_codigo, destinatario, mensagem)
+            background.add_task(_enviar_codigo, destinatario, mensagem, instancia)
         else:
-            await _enviar_codigo(destinatario, mensagem)
+            await _enviar_codigo(destinatario, mensagem, instancia)
         return resposta
 
     async def verificar_codigo_sms(self, cpf: str, estabelecimento_id: int, codigo: str) -> dict[str, str]:

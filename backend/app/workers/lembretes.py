@@ -13,6 +13,7 @@ from sqlalchemy.orm import joinedload
 
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.slot import Slot
+from app.services.mensageria import instancia_da_unidade
 from app.services.notificacao_service import enviar_email, template_email_lembrete
 from app.services.whatsapp_service import (
     enviar_mensagem_whatsapp,
@@ -73,7 +74,7 @@ async def buscar_consultas_para_lembrete_h2(db: AsyncSession) -> list[Atendiment
     return list(result.scalars().all())
 
 
-async def enviar_lembrete(atendimento, tipo: str = "D-1") -> None:
+async def enviar_lembrete(atendimento, tipo: str = "D-1", instancia: str | None = None) -> None:
     """Envia lembrete via WhatsApp e email para um atendimento.
 
     Falha em um canal nao impede envio no outro.
@@ -94,6 +95,7 @@ async def enviar_lembrete(atendimento, tipo: str = "D-1") -> None:
     wa_ok = await enviar_mensagem_whatsapp(
         telefone=paciente.telefone,
         mensagem=msg_wa,
+        instancia=instancia,
     )
 
     # Email
@@ -130,7 +132,9 @@ def enviar_lembretes_d1() -> dict:
         async with AsyncSessionLocal() as db:
             atendimentos = await buscar_consultas_para_lembrete_d1(db)
             for atendimento in atendimentos:
-                await enviar_lembrete(atendimento, tipo="D-1")
+                await enviar_lembrete(
+                    atendimento, tipo="D-1", instancia=await instancia_da_unidade(db, atendimento.estabelecimento_id)
+                )
             return {"enviados": len(atendimentos)}
 
     return asyncio.get_event_loop().run_until_complete(_run())
@@ -147,7 +151,9 @@ def enviar_lembretes_h2() -> dict:
         async with AsyncSessionLocal() as db:
             atendimentos = await buscar_consultas_para_lembrete_h2(db)
             for atendimento in atendimentos:
-                await enviar_lembrete(atendimento, tipo="H-2")
+                await enviar_lembrete(
+                    atendimento, tipo="H-2", instancia=await instancia_da_unidade(db, atendimento.estabelecimento_id)
+                )
             return {"enviados": len(atendimentos)}
 
     return asyncio.get_event_loop().run_until_complete(_run())

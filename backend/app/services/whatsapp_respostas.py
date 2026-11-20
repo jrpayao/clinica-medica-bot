@@ -24,7 +24,7 @@ async def tratar_resposta_pendente(
 
     A pergunta só vale para a unidade que a fez: o número é a identidade no WhatsApp, a unidade é o escopo.
     """
-    pendencia = await obter_pendencia(redis, telefone)
+    pendencia = await obter_pendencia(redis, telefone, estabelecimento_id)
     if not pendencia:
         return None
     # Regra de ouro do chat vale aqui também: emergência vem antes de qualquer fluxo
@@ -47,15 +47,17 @@ async def tratar_resposta_pendente(
         texto, proxima = await registrar_nota(db, pendencia["atendimento_id"], mensagem)
         if isinstance(proxima, dict):
             proxima["estabelecimento_id"] = estabelecimento_id
-            await registrar_pendencia(redis, telefone, proxima, ttl=PRAZO_COMENTARIO_S)
+            await registrar_pendencia(
+                redis, telefone, proxima, ttl=PRAZO_COMENTARIO_S, estabelecimento_id=estabelecimento_id
+            )
             return texto
         encerrada = proxima != "manter"
     elif tipo == "avaliacao_comentario":
         texto, encerrada = await registrar_comentario(db, pendencia["avaliacao_id"], mensagem), True
     else:
-        await limpar_pendencia(redis, telefone)
+        await limpar_pendencia(redis, telefone, estabelecimento_id)
         return None
 
     if encerrada:
-        await limpar_pendencia(redis, telefone)
+        await limpar_pendencia(redis, telefone, estabelecimento_id)
     return texto

@@ -188,3 +188,154 @@ def test_provedor_desconhecido_falha_alto():
         cfg.whatsapp_provider = "provedor_inexistente"
         with pytest.raises(ValueError):
             get_whatsapp_provider()
+
+
+# ── Fix round 1: envios iniciados pelo sistema usam a instância da unidade ───
+
+async def test_instancia_da_unidade_cai_na_global_so_quando_nao_configurada(db_session, monkeypatch):
+    from app.services.mensageria import instancia_da_unidade
+
+    com = await _unidade(db_session, instancia="inst-com")
+    sem = await criar_estabelecimento(db_session)
+    monkeypatch.setattr(settings, "whatsapp_instance", "global")
+    assert await instancia_da_unidade(db_session, com.id) == "inst-com"
+    assert await instancia_da_unidade(db_session, sem.id) == "global"
+
+
+async def test_oferta_da_fila_da_unidade_b_sai_pela_instancia_de_b_e_a_resposta_e_aceita(db_session, async_client):
+    from app.services.fila_espera_service import FilaEsperaService, processar_fila
+    from tests.fabrica import nas_unidades_do_teste
+
+    await _unidade(db_session, instancia="clinica-a")
+    b = await _unidade(db_session, instancia="clinica-b")
+    esp = await criar_especialidade(db_session, b)
+    prof = await criar_profissional(db_session, b, esp)
+    slot = await criar_slot(db_session, b, prof)
+    cliente = await criar_cliente(db_session, b, telefone="11922221111")
+    await FilaEsperaService(db_session).entrar_sem_duplicar(cliente.id, b.id, esp.id, None)
+    redis, envio = RedisFalso(), AsyncMock(return_value=True)
+
+    with patch.object(EvolutionProvider, "enviar_mensagem", envio):
+        await nas_unidades_do_teste(processar_fila, db_session, redis)
+    assert envio.await_args.kwargs["instancia"] == "clinica-b"
+
+    resposta, envio2 = await _postar(
+        async_client, redis, _payload(instancia="clinica-b", jid="5511922221111@s.whatsapp.net", texto="1")
+    )
+    assert resposta.json() == {"status": "processado"}
+    assert "Agendamento confirmado" in envio2.await_args.args[1]
+    assert envio2.await_args.kwargs["instancia"] == "clinica-b"
+    assert slot.status.value == "AGENDADO"
+
+
+async def test_remarcacao_sai_pela_instancia_da_unidade(db_session):
+    from app.models.atendimento import MotivoCancelamento
+    from app.services.reagendamento_service import cancelar_com_motivo
+    from tests.fabrica import criar_atendimento
+
+    est = await _unidade(db_session, instancia="clinica-b")
+    esp = await criar_especialidade(db_session, est)
+    prof = await criar_profissional(db_session, est, esp)
+    slot = await criar_slot(db_session, est, prof)
+    cliente = await criar_cliente(db_session, est, telefone="11955554444")
+    atendimento = await criar_atendimento(db_session, slot, cliente, prof)
+    await criar_slot(db_session, est, prof, dias=4)
+    envio = AsyncMock(return_value=True)
+    with patch.object(EvolutionProvider, "enviar_mensagem", envio):
+        await cancelar_com_motivo(
+            db_session, RedisFalso(), atendimento_id=atendimento.id, texto_motivo="Agenda fechada",
+            origem=MotivoCancelamento.ESTABELECIMENTO, estabelecimento_id=est.id, avisar=AsyncMock(),
+        )
+    assert envio.await_args.kwargs["instancia"] == "clinica-b"
+
+
+async def test_lembrete_recebe_a_instancia_da_unidade():
+    from unittest.mock import MagicMock
+
+    from app.workers.lembretes import enviar_lembrete
+
+    consulta = MagicMock()
+    with (
+        patch("app.workers.lembretes.enviar_mensagem_whatsapp", new_callable=AsyncMock) as wa,
+        patch("app.workers.lembretes.enviar_email", new_callable=AsyncMock),
+    ):
+        await enviar_lembrete(consulta, tipo="D-1", instancia="clinica-b")
+    assert wa.await_args.kwargs["instancia"] == "clinica-b"
+
+
+async def test_codigo_de_login_sai_pela_instancia_da_unidade():
+    from app.services import auth_service
+
+    envio = AsyncMock(return_value=True)
+    with patch.object(auth_service.mensageria, "enviar_whatsapp", envio):
+        await auth_service._enviar_codigo("11999990000", "codigo", instancia="clinica-b")
+    assert envio.await_args.kwargs["instancia"] == "clinica-b"
+
+
+# ── Pendência por telefone E unidade ─────────────────────────────────────────
+
+async def test_ofertas_de_duas_unidades_para_o_mesmo_numero_convivem():
+    redis = RedisFalso()
+    await mensageria.registrar_pendencia(redis, "11922221111", {"tipo": "fila", "fila_id": 1}, ttl=60, estabelecimento_id=1)
+    await mensageria.registrar_pendencia(redis, "11922221111", {"tipo": "fila", "fila_id": 2}, ttl=60, estabelecimento_id=2)
+    assert (await mensageria.obter_pendencia(redis, "11922221111", estabelecimento_id=1))["fila_id"] == 1
+    assert (await mensageria.obter_pendencia(redis, "11922221111", estabelecimento_id=2))["fila_id"] == 2
+    await mensageria.limpar_pendencia(redis, "11922221111", estabelecimento_id=1)
+    assert await mensageria.obter_pendencia(redis, "11922221111", estabelecimento_id=1) is None
+    assert await mensageria.obter_pendencia(redis, "11922221111", estabelecimento_id=2) is not None
+
+
+# ── Dedup: só libera a chave se a resposta ainda não saiu ────────────────────
+
+async def test_erro_depois_da_resposta_enviada_mantem_a_chave_de_dedup(db_session, async_client):
+    await _unidade(db_session)
+    redis = RedisFalso()
+    with patch("app.api.v1.endpoints.chat.mascarar_telefone", side_effect=RuntimeError("falha pos-envio")):
+        with pytest.raises(RuntimeError):
+            await _postar(async_client, redis, _payload(msg_id="pos-envio"))
+    assert any(k.startswith("wa:msg:") for k in redis.dados)
+
+
+async def test_erro_antes_da_resposta_libera_a_chave_de_dedup(db_session, async_client):
+    await _unidade(db_session)
+    redis = RedisFalso()
+    with patch.object(ChatService, "processar_mensagem", AsyncMock(side_effect=RuntimeError("antes"))):
+        with pytest.raises(RuntimeError):
+            await _postar(async_client, redis, _payload(msg_id="pre-envio"))
+    assert not any(k.startswith("wa:msg:") for k in redis.dados)
+
+
+# ── Endpoint ADMIN_GLOBAL da instância ───────────────────────────────────────
+
+async def test_admin_global_define_e_limpa_a_instancia_da_unidade(db_session, async_client):
+    est = await criar_estabelecimento(db_session)
+    from tests.fabrica import cabecalho
+
+    url = f"/v1/admin/estabelecimentos/{est.id}/whatsapp-instance"
+    ok = await async_client.put(url, json={"instancia": "nova-inst"}, headers=cabecalho(est, role="ADMIN_GLOBAL"))
+    assert ok.status_code == 200 and ok.json()["whatsapp_instance"] == "nova-inst"
+    limpa = await async_client.put(url, json={"instancia": None}, headers=cabecalho(est, role="ADMIN_GLOBAL"))
+    assert limpa.status_code == 200 and limpa.json()["whatsapp_instance"] is None
+
+
+async def test_instancia_ja_usada_por_outra_unidade_da_409(db_session, async_client):
+    from tests.fabrica import cabecalho
+
+    a = await _unidade(db_session, instancia="ocupada")
+    b = await criar_estabelecimento(db_session)
+    r = await async_client.put(
+        f"/v1/admin/estabelecimentos/{b.id}/whatsapp-instance", json={"instancia": "ocupada"},
+        headers=cabecalho(b, role="ADMIN_GLOBAL"),
+    )
+    assert r.status_code == 409
+    assert a.id != b.id
+
+
+async def test_admin_de_unidade_nao_define_instancia(db_session, async_client):
+    from tests.fabrica import cabecalho
+
+    est = await criar_estabelecimento(db_session)
+    r = await async_client.put(
+        f"/v1/admin/estabelecimentos/{est.id}/whatsapp-instance", json={"instancia": "x"}, headers=cabecalho(est),
+    )
+    assert r.status_code == 403

@@ -421,13 +421,14 @@ async def test_emergencia_em_resposta_pendente_orienta_samu_e_nao_registra_nada(
     cliente = await criar_cliente(db_session, est, telefone="11911110000")
     redis = RedisFalso()
     await mensageria.registrar_pendencia(
-        redis, cliente.telefone, {"tipo": "avaliacao", "atendimento_id": 1, "estabelecimento_id": est.id}, ttl=60
+        redis, cliente.telefone, {"tipo": "avaliacao", "atendimento_id": 1, "estabelecimento_id": est.id}, ttl=60,
+        estabelecimento_id=est.id,
     )
 
     resposta = await tratar_resposta_pendente(db_session, redis, cliente.telefone, "estou com dor no peito", est.id)
 
     assert "192" in resposta
-    assert await mensageria.obter_pendencia(redis, cliente.telefone) is not None
+    assert await mensageria.obter_pendencia(redis, cliente.telefone, est.id) is not None
 
 
 async def test_profissional_ve_o_resumo_de_triagem_no_painel_do_dia_e_a_recepcao_nao(db_session, async_client):

@@ -239,13 +239,15 @@ async def webhook_whatsapp(
             log.info("whatsapp_mensagem_duplicada", telefone=mascarar_telefone(telefone))
             return {"status": "duplicado"}
 
+    resposta_enviada: list[bool] = []
     try:
         await _processar_mensagem_whatsapp(
-            db, redis, provedor, instancia, estabelecimento_id, telefone, mensagem
+            db, redis, provedor, instancia, estabelecimento_id, telefone, mensagem, resposta_enviada
         )
     except Exception:
-        # Falhou antes de responder: libera o id para o provedor poder reenviar
-        if chave_dedup:
+        # Falhou antes de responder: libera o id para o provedor poder reenviar.
+        # Se a resposta ja saiu, a chave fica: reprocessar mandaria a resposta duas vezes.
+        if chave_dedup and not resposta_enviada:
             await redis.delete(chave_dedup)
         raise
     return {"status": "processado"}
@@ -285,12 +287,14 @@ async def _processar_mensagem_whatsapp(
     estabelecimento_id: int,
     telefone: str,
     mensagem: str,
+    resposta_enviada: list[bool],
 ) -> None:
     # Resposta a uma pergunta que o sistema fez (fila de espera, reagendamento, avaliação)
     resposta_pendente = await tratar_resposta_pendente(db, redis, telefone, mensagem, estabelecimento_id)
     if resposta_pendente is not None:
         await db.commit()
         await provedor.enviar_mensagem(telefone, resposta_pendente, instancia=instancia)
+        resposta_enviada.append(True)
         log.info("whatsapp_resposta_pendente_tratada", telefone=mascarar_telefone(telefone))
         return
 
@@ -308,5 +312,6 @@ async def _processar_mensagem_whatsapp(
 
     if resultado.get("resposta"):
         await provedor.enviar_mensagem(telefone, resultado["resposta"], instancia=instancia)
+        resposta_enviada.append(True)
 
     log.info("whatsapp_webhook_processado", telefone=mascarar_telefone(telefone), unidade=estabelecimento_id)

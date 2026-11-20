@@ -73,7 +73,7 @@ async def test_enviar_whatsapp_usa_o_provedor_configurado():
     with patch.object(mensageria, "get_whatsapp_provider", return_value=provedor):
         assert await mensageria.enviar_whatsapp("(11) 98888-7777", "oi") is True
 
-    provedor.enviar_mensagem.assert_awaited_once_with("5511988887777", "oi")
+    provedor.enviar_mensagem.assert_awaited_once_with("5511988887777", "oi", instancia=None)
 
 
 async def test_enviar_whatsapp_sem_telefone_nao_chama_o_provedor():

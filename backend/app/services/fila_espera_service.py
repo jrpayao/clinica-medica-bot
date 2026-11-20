@@ -20,7 +20,7 @@ from app.models.fila_espera import FilaEspera, FilaEsperaStatus
 from app.models.profissional import Profissional
 from app.models.slot import Slot, SlotStatus
 from app.services.agenda_service import AgendaService
-from app.services.mensageria import enviar_whatsapp, mascarar_telefone, registrar_pendencia
+from app.services.mensageria import enviar_whatsapp, instancia_da_unidade, mascarar_telefone, registrar_pendencia
 from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
@@ -282,7 +282,10 @@ async def processar_fila(
         ):
             usados.add(slot.id)
             continue
-        if not await enviar(cliente.telefone, _texto_oferta(cliente, slot, profissional, especialidade, unidade)):
+        instancia = await instancia_da_unidade(db, entrada.estabelecimento_id)
+        if not await enviar(
+            cliente.telefone, _texto_oferta(cliente, slot, profissional, especialidade, unidade), instancia=instancia
+        ):
             log.warning("fila_espera_envio_falhou", fila_id=entrada.id, telefone=mascarar_telefone(cliente.telefone))
             await tomar_slot(db, slot.id, de=SlotStatus.RESERVADO, para=SlotStatus.DISPONIVEL)
             continue
@@ -292,7 +295,8 @@ async def processar_fila(
         entrada.notificado_em = agora_utc
         entrada.slot_ofertado_id = slot.id
         await registrar_pendencia(
-            redis, cliente.telefone, {"tipo": "fila", "fila_id": entrada.id, "estabelecimento_id": entrada.estabelecimento_id}, ttl=PRAZO_RESPOSTA_MIN * 60
+            redis, cliente.telefone, {"tipo": "fila", "fila_id": entrada.id, "estabelecimento_id": entrada.estabelecimento_id},
+            ttl=PRAZO_RESPOSTA_MIN * 60, estabelecimento_id=entrada.estabelecimento_id,
         )
         notificados += 1
         log.info("fila_espera_oferta_enviada", fila_id=entrada.id, slot_id=slot.id)

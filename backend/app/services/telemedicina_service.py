@@ -33,7 +33,7 @@ from app.models.teleconsulta import (
 from app.services import papel_timbrado_service
 from app.services.documentos_pdf import gerar_pdf
 from app.services.ia.resumo_triagem import texto_do_resumo
-from app.services.mensageria import enviar_whatsapp
+from app.services.mensageria import enviar_whatsapp, instancia_da_unidade
 from app.services.notificacao_service import enviar_email
 from app.services.recepcao_service import proximas_acoes
 
@@ -197,7 +197,9 @@ async def enviar_link(
         f"para {quando}.\n\nNo horário, entre por este link: {link}\n\n"
         f"A sala de espera abre {ENTRADA_ANTECIPADA_MIN} minutos antes. Use um aparelho com câmera e microfone."
     )
-    ok_wa = bool(cliente.telefone) and await enviar_wa(cliente.telefone, texto)
+    ok_wa = bool(cliente.telefone) and await enviar_wa(
+        cliente.telefone, texto, instancia=await instancia_da_unidade(db, atendimento.estabelecimento_id)
+    )
     ok_mail = bool(cliente.email) and await enviar_mail(
         cliente.email, "Link da sua teleconsulta", texto.replace("\n", "<br>")
     )

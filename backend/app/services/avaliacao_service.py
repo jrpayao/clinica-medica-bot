@@ -19,6 +19,7 @@ from app.models.profissional import Profissional
 from app.models.slot import Slot
 from app.services.mensageria import (
     enviar_whatsapp,
+    instancia_da_unidade,
     notificar_recepcao,
     obter_pendencia,
     registrar_pendencia,
@@ -97,20 +98,22 @@ async def solicitar_avaliacoes(
 
     enviados = 0
     for atendimento, cliente, profissional, data in linhas:
-        if not cliente.telefone or await obter_pendencia(redis, cliente.telefone):
+        if not cliente.telefone or await obter_pendencia(redis, cliente.telefone, atendimento.estabelecimento_id):
             continue
         primeiro_nome = (cliente.nome or "").split()[0] if cliente.nome else ""
         texto = (
             f"Olá, {primeiro_nome}! Como foi o seu atendimento com {profissional} "
             f"em {data.strftime('%d/%m/%Y')}?\n\n{PEDIDO_DE_NOTA}"
         )
-        if not await enviar(cliente.telefone, texto):
+        instancia = await instancia_da_unidade(db, atendimento.estabelecimento_id)
+        if not await enviar(cliente.telefone, texto, instancia=instancia):
             continue
         atendimento.avaliacao_solicitada_em = agora_utc
         await registrar_pendencia(
             redis, cliente.telefone,
             {"tipo": "avaliacao", "atendimento_id": atendimento.id, "estabelecimento_id": atendimento.estabelecimento_id},
             ttl=JANELA_H * 3600,
+            estabelecimento_id=atendimento.estabelecimento_id,
         )
         enviados += 1
 

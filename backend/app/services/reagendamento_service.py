@@ -23,7 +23,7 @@ from app.models.reagendamento import (
 )
 from app.models.slot import Slot, SlotStatus
 from app.services.agenda_service import AgendaService
-from app.services.mensageria import enviar_whatsapp, notificar_recepcao, registrar_pendencia
+from app.services.mensageria import enviar_whatsapp, instancia_da_unidade, notificar_recepcao, registrar_pendencia
 from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
@@ -143,11 +143,13 @@ async def oferecer_reagendamento(
         "Pedimos desculpas pelo transtorno."
     )
 
+    instancia = await instancia_da_unidade(db, atendimento.estabelecimento_id)
     if not slot_ids:
         oferta.status = ReagendamentoStatus.SEM_HORARIO
         await enviar(
             cliente.telefone,
             f"{abertura}\n\nNo momento não temos outro horário livre. A recepção vai entrar em contato para remarcar.",
+            instancia=instancia,
         )
     else:
         opcoes = await _descrever_slots(db, slot_ids)
@@ -155,7 +157,7 @@ async def oferecer_reagendamento(
             f"{abertura}\n\nTemos estes horários para remarcar:\n{_linhas_de_opcoes(opcoes)}\n\n"
             f"{_instrucao(len(opcoes))}"
         )
-        if cliente.telefone and await enviar(cliente.telefone, texto):
+        if cliente.telefone and await enviar(cliente.telefone, texto, instancia=instancia):
             oferta.enviado_em = datetime.now(timezone.utc)
             await db.flush()
             await registrar_pendencia(
@@ -163,6 +165,7 @@ async def oferecer_reagendamento(
                 cliente.telefone,
                 {"tipo": "reagendamento", "oferta_id": oferta.id, "estabelecimento_id": oferta.estabelecimento_id},
                 ttl=PRAZO_RESPOSTA_MIN * 60,
+                estabelecimento_id=oferta.estabelecimento_id,
             )
         else:
             oferta.status = ReagendamentoStatus.SEM_CONTATO

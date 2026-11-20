@@ -45,28 +45,57 @@ def mascarar_telefone(telefone: str | None) -> str:
     return (numero[:4] + "*****" + numero[-2:]) if numero else "***"
 
 
-async def enviar_whatsapp(telefone: str | None, mensagem: str) -> bool:
-    """Envia pelo provedor configurado em WHATSAPP_PROVIDER. False se não há número ou o envio falhou."""
+async def instancia_da_unidade(db: AsyncSession, estabelecimento_id: int | None) -> str | None:
+    """Instância do WhatsApp da unidade; sem configuração, cai na global (WHATSAPP_INSTANCE) e registra."""
+    from app.models.estabelecimento import EstabelecimentoSaude
+
+    instancia = None
+    if estabelecimento_id is not None:
+        instancia = (
+            await db.execute(
+                select(EstabelecimentoSaude.whatsapp_instance).where(EstabelecimentoSaude.id == estabelecimento_id)
+            )
+        ).scalar_one_or_none()
+    if not instancia:
+        log.warning("whatsapp_unidade_sem_instancia", unidade=estabelecimento_id, usando="global")
+        return settings.whatsapp_instance
+    return instancia
+
+
+async def enviar_whatsapp(telefone: str | None, mensagem: str, instancia: str | None = None) -> bool:
+    """Envia pelo provedor configurado em WHATSAPP_PROVIDER, pela instância da unidade (ou a global).
+
+    False se não há número ou o envio falhou.
+    """
     numero = normalizar_telefone(telefone)
     if numero is None:
         return False
-    return bool(await get_whatsapp_provider().enviar_mensagem(numero, mensagem))
+    return bool(await get_whatsapp_provider().enviar_mensagem(numero, mensagem, instancia=instancia))
 
 
-async def registrar_pendencia(redis, telefone: str | None, dados: dict, ttl: int) -> bool:
-    """Guarda a pergunta em aberto para o número. Uma por número: a mais recente substitui a anterior."""
-    chave = chave_telefone(telefone)
-    if chave is None:
-        return False
-    await redis.set(_PREFIXO_PENDENCIA + chave, json.dumps(dados), ex=ttl)
-    return True
-
-
-async def obter_pendencia(redis, telefone: str | None) -> dict | None:
+def _chave_pendencia(telefone: str | None, estabelecimento_id: int | None) -> str | None:
     chave = chave_telefone(telefone)
     if chave is None:
         return None
-    bruto = await redis.get(_PREFIXO_PENDENCIA + chave)
+    return f"{_PREFIXO_PENDENCIA}{estabelecimento_id if estabelecimento_id is not None else '-'}:{chave}"
+
+
+async def registrar_pendencia(
+    redis, telefone: str | None, dados: dict, ttl: int, estabelecimento_id: int | None = None
+) -> bool:
+    """Guarda a pergunta em aberto para o número na unidade. Uma por (unidade, número): a mais recente substitui."""
+    chave = _chave_pendencia(telefone, estabelecimento_id)
+    if chave is None:
+        return False
+    await redis.set(chave, json.dumps(dados), ex=ttl)
+    return True
+
+
+async def obter_pendencia(redis, telefone: str | None, estabelecimento_id: int | None = None) -> dict | None:
+    chave = _chave_pendencia(telefone, estabelecimento_id)
+    if chave is None:
+        return None
+    bruto = await redis.get(chave)
     if not bruto:
         return None
     try:
@@ -75,10 +104,10 @@ async def obter_pendencia(redis, telefone: str | None) -> dict | None:
         return None
 
 
-async def limpar_pendencia(redis, telefone: str | None) -> None:
-    chave = chave_telefone(telefone)
+async def limpar_pendencia(redis, telefone: str | None, estabelecimento_id: int | None = None) -> None:
+    chave = _chave_pendencia(telefone, estabelecimento_id)
     if chave is not None:
-        await redis.delete(_PREFIXO_PENDENCIA + chave)
+        await redis.delete(chave)
 
 
 async def notificar_recepcao(
