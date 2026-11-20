@@ -67,6 +67,14 @@
             }
           </mat-form-field>
 
+          <!-- Sessão vencida -->
+          @if (sessaoExpirada() && !erro()) {
+            <div class="login-error" role="status">
+              <mat-icon>schedule</mat-icon>
+              Sua sessão expirou. Entre novamente para continuar.
+            </div>
+          }
+
           <!-- Erro global -->
           @if (erro()) {
             <div class="login-error" role="alert">

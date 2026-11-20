@@ -1,12 +1,28 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ApiService } from './api.service';
 import { firstValueFrom } from 'rxjs';
+import { decodificarJwt, jwtExpirado } from '../utils/jwt';
+
+/**
+ * Resultado de uma tentativa de renovar a sessão:
+ *  - ok: novo par de tokens guardado;
+ *  - sessao_invalida: o servidor recusou o refresh token (400/401) e a sessão foi encerrada;
+ *  - sem_conexao: rede ou servidor indisponíveis (status 0/5xx) — a sessão é mantida para tentar de novo.
+ */
+export type ResultadoRenovacao = 'ok' | 'sessao_invalida' | 'sem_conexao';
+
+interface TokensResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+}
 
 export interface AdminUser {
   id: number;
   nome: string;
   email: string;
-  role: 'RECEPCIONISTA' | 'MEDICO' | 'ADMIN' | 'ADMIN_GLOBAL' | 'ADMIN_ESTABELECIMENTO';
+  role: 'RECEPCIONISTA' | 'MEDICO' | 'ADMIN_GLOBAL' | 'ADMIN_ESTABELECIMENTO';
   estabelecimentoId: number | null;
 }
 
@@ -14,6 +30,7 @@ export interface AdminUser {
 export class AuthAdminService {
   private readonly api = inject(ApiService);
   private readonly TOKEN_KEY      = 'admin_token';
+  private readonly REFRESH_KEY    = 'admin_refresh_token';
   private readonly SUPERADMIN_KEY = 'admin_superadmin_mode';
   private readonly FILTRO_EST_KEY = 'admin_filtro_est_id';
 
@@ -22,6 +39,9 @@ export class AuthAdminService {
   );
   readonly estaAutenticado = signal(this._token() !== null);
   readonly usuario = signal<AdminUser | null>(null);
+  /** true quando a última renovação da sessão falhou por rede/servidor (a sessão continua válida) */
+  readonly semConexao = signal(false);
+  private renovando: Promise<ResultadoRenovacao> | null = null;
 
   /** Flag: ADMIN_GLOBAL optou por não selecionar estabelecimento (modo super admin) */
   private readonly _modoSuperAdmin = signal(
@@ -71,22 +91,87 @@ export class AuthAdminService {
   constructor() {
     // Restaurar usuário do token persistido no localStorage
     const token = this._token();
-    if (token) {
-      this._aplicarToken(token, null);
+    if (token && !this._aplicarToken(token, null)) {
+      this.logout();
     }
   }
 
   async login(email: string, senha: string): Promise<void> {
     const res = await firstValueFrom(
-      this.api.post<{ access_token: string; refresh_token: string; token_type: string }>(
-        '/auth/login',
-        { email, senha }
-      )
+      this.api.post<TokensResponse>('/auth/login', { email, senha })
     );
-    localStorage.setItem(this.TOKEN_KEY, res.access_token);
-    this._token.set(res.access_token);
+    if (!this._aplicarToken(res.access_token, email)) {
+      this.logout();
+      throw new Error('Token de acesso inválido.');
+    }
+    this._guardarTokens(res.access_token, res.refresh_token);
     this.estaAutenticado.set(true);
-    this._aplicarToken(res.access_token, email);
+  }
+
+  /**
+   * Troca o par de tokens pelo refresh token. Chamadas simultâneas compartilham um único pedido.
+   * Só encerra a sessão quando o servidor recusa o refresh token (400/401); falha de rede mantém a sessão.
+   */
+  renovar(): Promise<ResultadoRenovacao> {
+    this.renovando ??= this._renovar().finally(() => (this.renovando = null));
+    return this.renovando;
+  }
+
+  private async _renovar(): Promise<ResultadoRenovacao> {
+    const refresh = localStorage.getItem(this.REFRESH_KEY);
+    if (!refresh) {
+      this.logout();
+      return 'sessao_invalida';
+    }
+    const anterior = this.usuario();
+    try {
+      const res = await firstValueFrom(
+        this.api.post<TokensResponse>('/auth/refresh', { refresh_token: refresh })
+      );
+      if (!this._aplicarToken(res.access_token, null)) {
+        this.logout();
+        return 'sessao_invalida';
+      }
+      this._guardarTokens(res.access_token, res.refresh_token);
+      await this._reaplicarEscopo(anterior);
+      this.semConexao.set(false);
+      return 'ok';
+    } catch (e) {
+      if (e instanceof HttpErrorResponse && (e.status === 400 || e.status === 401)) {
+        this.logout();
+        return 'sessao_invalida';
+      }
+      this.semConexao.set(true);
+      return 'sem_conexao';
+    }
+  }
+
+  /**
+   * O refresh token foi emitido no login e não conhece a unidade escolhida depois (ADMIN_GLOBAL em
+   * uma clínica, profissional em outra unidade): o novo access token volta sem ela. Reemite o escopo.
+   */
+  private async _reaplicarEscopo(anterior: AdminUser | null): Promise<void> {
+    const alvo = anterior?.estabelecimentoId ?? null;
+    const atual = this.usuario();
+    if (!anterior || alvo === null || !atual || atual.estabelecimentoId === alvo) return;
+    const rota =
+      atual.role === 'ADMIN_GLOBAL' ? '/admin/selecionar-estabelecimento'
+      : atual.role === 'MEDICO' ? '/profissional/selecionar-unidade'
+      : null;
+    if (!rota) return;
+    const res = await firstValueFrom(
+      this.api.post<{ access_token: string }>(rota, { estabelecimento_id: alvo })
+    );
+    if (this._aplicarToken(res.access_token, null)) {
+      localStorage.setItem(this.TOKEN_KEY, res.access_token);
+      this._token.set(res.access_token);
+    }
+  }
+
+  /** Access token ausente, ilegível ou vencido (com 5 s de folga). */
+  tokenExpirado(): boolean {
+    const token = this._token();
+    return !token || jwtExpirado(token, 5);
   }
 
   async selecionarEstabelecimento(estabelecimentoId: number): Promise<void> {
@@ -96,11 +181,9 @@ export class AuthAdminService {
         { estabelecimento_id: estabelecimentoId }
       )
     );
-    localStorage.setItem(this.TOKEN_KEY, res.access_token);
-    this._token.set(res.access_token);
+    this._trocarAccessToken(res.access_token);
     // JWT agora tem est_id — limpar filtro global (redundante)
     this._limparFiltroGlobal();
-    this._aplicarToken(res.access_token, null);
   }
 
   /** Unidades onde o profissional logado atende. */
@@ -121,9 +204,7 @@ export class AuthAdminService {
         estabelecimento_id: estabelecimentoId,
       }),
     );
-    localStorage.setItem(this.TOKEN_KEY, res.access_token);
-    this._token.set(res.access_token);
-    this._aplicarToken(res.access_token, null);
+    this._trocarAccessToken(res.access_token);
   }
 
   /** ADMIN_GLOBAL seleciona estabelecimento via toolbar (modo global, sem trocar JWT). */
@@ -141,22 +222,15 @@ export class AuthAdminService {
     const res = await firstValueFrom(
       this.api.post<{ access_token: string }>('/admin/modo-global', {})
     );
-    localStorage.setItem(this.TOKEN_KEY, res.access_token);
-    this._token.set(res.access_token);
+    this._trocarAccessToken(res.access_token);
     this._limparFiltroGlobal();
-    this._aplicarToken(res.access_token, null);
-    sessionStorage.setItem(this.SUPERADMIN_KEY, '1');
-    this._modoSuperAdmin.set(true);
-  }
-
-  /** @deprecated Usar voltarModoGlobal() — mantido para retrocompatibilidade. */
-  continuarComoSuperAdmin(): void {
     sessionStorage.setItem(this.SUPERADMIN_KEY, '1');
     this._modoSuperAdmin.set(true);
   }
 
   logout(): void {
     localStorage.removeItem(this.TOKEN_KEY);
+    localStorage.removeItem(this.REFRESH_KEY);
     sessionStorage.removeItem(this.SUPERADMIN_KEY);
     this._limparFiltroGlobal();
     this._token.set(null);
@@ -174,24 +248,36 @@ export class AuthAdminService {
     return this._token();
   }
 
-  private _aplicarToken(token: string, emailFallback: string | null): void {
-    try {
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      this.usuario.set({
-        id: Number(payload.sub),
-        nome: payload.nome ?? payload.email?.split('@')[0] ?? 'Admin',
-        email: payload.email ?? emailFallback ?? '',
-        role: payload.role ?? 'ADMIN',
-        estabelecimentoId: payload.estabelecimento_id ?? null,
-      });
-    } catch {
-      this.usuario.set({
-        id: 0,
-        nome: 'Admin',
-        email: emailFallback ?? '',
-        role: 'ADMIN',
-        estabelecimentoId: null,
-      });
+  /** Guarda o par de tokens recebido no login/refresh. */
+  private _guardarTokens(access: string, refresh: string): void {
+    localStorage.setItem(this.TOKEN_KEY, access);
+    localStorage.setItem(this.REFRESH_KEY, refresh);
+    this._token.set(access);
+  }
+
+  /** Troca só o access token (token escopado para uma unidade); o refresh token continua o mesmo. */
+  private _trocarAccessToken(access: string): void {
+    if (!this._aplicarToken(access, null)) {
+      this.logout();
+      throw new Error('Token de acesso inválido.');
     }
+    localStorage.setItem(this.TOKEN_KEY, access);
+    this._token.set(access);
+  }
+
+  /** Lê o perfil do token. Token ilegível não vira "ADMIN": devolve false e quem chamou encerra a sessão. */
+  private _aplicarToken(token: string, emailFallback: string | null): boolean {
+    const payload = decodificarJwt(token);
+    const role = payload?.['role'];
+    if (!payload || typeof role !== 'string' || payload['sub'] == null) return false;
+    const email = typeof payload['email'] === 'string' ? payload['email'] : null;
+    this.usuario.set({
+      id: Number(payload['sub']),
+      nome: (payload['nome'] as string | undefined) ?? email?.split('@')[0] ?? 'Admin',
+      email: email ?? emailFallback ?? '',
+      role: role as AdminUser['role'],
+      estabelecimentoId: (payload['estabelecimento_id'] as number | null | undefined) ?? null,
+    });
+    return true;
   }
 }

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -26,6 +26,7 @@ import { AuthAdminService } from '../../core/services/auth-admin.service';
 export class LoginComponent {
   private readonly auth = inject(AuthAdminService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
 
   readonly form = this.fb.group({
@@ -34,6 +35,8 @@ export class LoginComponent {
   });
 
   readonly carregando = signal(false);
+  /** Chegou aqui porque a sessão venceu (o guard ou o interceptor passam ?expirada=1) */
+  readonly sessaoExpirada = signal(this.route.snapshot.queryParamMap.has('expirada'));
   readonly erro = signal('');
   readonly mostrarSenha = signal(false);
 

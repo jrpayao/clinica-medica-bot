@@ -2,7 +2,8 @@ import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { AuthAdminService } from '../services/auth-admin.service';
 
-export const authGuard: CanActivateFn = () => {
+/** Exige sessão. Access token vencido é renovado aqui; refresh recusado volta ao login com aviso. */
+export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthAdminService);
   const router = inject(Router);
 
@@ -10,6 +11,13 @@ export const authGuard: CanActivateFn = () => {
     return router.createUrlTree(['/login']);
   }
 
-  // ADMIN_GLOBAL vai direto para o dashboard — sem forçar seleção de clínica
+  if (auth.tokenExpirado()) {
+    const resultado = await auth.renovar();
+    if (resultado === 'sessao_invalida') {
+      return router.createUrlTree(['/login'], { queryParams: { expirada: 1 } });
+    }
+    // sem_conexao: mantém a sessão; as telas mostram o erro e o aviso de conexão do painel
+  }
+
   return true;
 };

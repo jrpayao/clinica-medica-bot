@@ -14,6 +14,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
 import { AuthAdminService } from '../../core/services/auth-admin.service';
+import { ToastService } from '../../core/services/toast.service';
 import { ApiService } from '../../core/services/api.service';
 import { firstValueFrom } from 'rxjs';
 
@@ -64,6 +65,7 @@ export class SelecionarEstabelecimentoComponent implements OnInit {
   private readonly auth   = inject(AuthAdminService);
   private readonly api    = inject(ApiService);
   private readonly router = inject(Router);
+  private readonly toast  = inject(ToastService);
 
   readonly estabelecimentos = signal<Estabelecimento[]>([]);
   readonly carregando       = signal(true);
@@ -116,10 +118,10 @@ export class SelecionarEstabelecimentoComponent implements OnInit {
     try {
       await this.auth.voltarModoGlobal();
     } catch {
-      // Se falhar (ex: token já global), só seta a flag
-      this.auth.continuarComoSuperAdmin();
+      this.toast.erro('Não foi possível entrar no modo global. Tente de novo.');
+      return;
     }
-    await this.router.navigate(['/dashboard']);
+    await this.router.navigate(['/platform-dashboard']);
   }
 
   logout(): void {
