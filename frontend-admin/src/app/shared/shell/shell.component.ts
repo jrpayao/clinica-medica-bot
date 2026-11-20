@@ -218,7 +218,9 @@ export class ShellComponent implements OnInit {
   /** Recarrega a tela inicial do modo atual, descartando qualquer tela que ainda mostre dados da unidade anterior. */
   private async irParaInicioDoModo(): Promise<void> {
     const destino = rotaInicialDoModo(this.auth.usuario()?.role, this.auth.estabelecimentoAtivoId());
-    await this.router.navigateByUrl('/', { skipLocationChange: true });
+    const atual = this.router.url.split('?')[0];
+    // destino diferente: basta ir até ele. Mesmo destino: passa antes por uma rota vazia para recriar a tela
+    if (atual === destino) await this.router.navigateByUrl('/recarregar', { skipLocationChange: true });
     await this.router.navigate([destino]);
   }
 

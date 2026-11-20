@@ -70,6 +70,13 @@ describe('rotaPermitida — sem perfil reconhecido', () => {
   });
 });
 
+describe('rota de passagem /recarregar', () => {
+  it.each(['ADMIN_GLOBAL', 'ADMIN_ESTABELECIMENTO', 'RECEPCIONISTA', 'MEDICO'])('liberada para %s', (role) =>
+    expect(rotaPermitida(role, '/recarregar')).toBe(true),
+  );
+  it('negada sem perfil', () => expect(rotaPermitida(undefined, '/recarregar')).toBe(false));
+});
+
 describe('rotaInicialDoModo', () => {
   it('ADMIN_GLOBAL sem unidade ativa volta ao painel da plataforma', () => {
     expect(rotaInicialDoModo('ADMIN_GLOBAL', null)).toBe('/platform-dashboard');

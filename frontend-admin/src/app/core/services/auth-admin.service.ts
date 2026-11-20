@@ -1,7 +1,8 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { ApiService } from './api.service';
 import { firstValueFrom } from 'rxjs';
+import { SEM_INTERCEPTOR_DE_SESSAO } from './http-context';
 import { decodificarJwt, jwtExpirado } from '../utils/jwt';
 
 /**
@@ -117,6 +118,11 @@ export class AuthAdminService {
     return this.renovando;
   }
 
+  /**
+   * Refresh + reemissão do escopo são um passo só: nada é gravado até os dois darem certo.
+   *  - 400/401/403 em qualquer um: sessão encerrada (expirou);
+   *  - rede/5xx: mantém tokens e unidade anteriores e sinaliza sem conexão; a próxima chamada tenta de novo.
+   */
   private async _renovar(): Promise<ResultadoRenovacao> {
     const refresh = localStorage.getItem(this.REFRESH_KEY);
     if (!refresh) {
@@ -128,16 +134,32 @@ export class AuthAdminService {
       const res = await firstValueFrom(
         this.api.post<TokensResponse>('/auth/refresh', { refresh_token: refresh })
       );
-      if (!this._aplicarToken(res.access_token, null)) {
+      let access = res.access_token;
+      const rota = this._rotaDeEscopo(anterior, decodificarJwt(access));
+      if (rota) {
+        // O token novo ainda não foi gravado: vai explícito no cabeçalho e fora do interceptor,
+        // que não pode tentar renovar a sessão enquanto esta mesma renovação está pendente.
+        const escopado = await firstValueFrom(
+          this.api.post<{ access_token: string }>(
+            rota,
+            { estabelecimento_id: anterior!.estabelecimentoId },
+            {
+              headers: { Authorization: `Bearer ${access}` },
+              context: new HttpContext().set(SEM_INTERCEPTOR_DE_SESSAO, true),
+            }
+          )
+        );
+        access = escopado.access_token;
+      }
+      if (!this._aplicarToken(access, null)) {
         this.logout();
         return 'sessao_invalida';
       }
-      this._guardarTokens(res.access_token, res.refresh_token);
-      await this._reaplicarEscopo(anterior);
+      this._guardarTokens(access, res.refresh_token);
       this.semConexao.set(false);
       return 'ok';
     } catch (e) {
-      if (e instanceof HttpErrorResponse && (e.status === 400 || e.status === 401)) {
+      if (e instanceof HttpErrorResponse && [400, 401, 403].includes(e.status)) {
         this.logout();
         return 'sessao_invalida';
       }
@@ -148,24 +170,15 @@ export class AuthAdminService {
 
   /**
    * O refresh token foi emitido no login e não conhece a unidade escolhida depois (ADMIN_GLOBAL em
-   * uma clínica, profissional em outra unidade): o novo access token volta sem ela. Reemite o escopo.
+   * uma clínica, profissional em outra unidade): o access token novo volta sem ela.
+   * Devolve a rota que reemite o escopo anterior, ou null se não for preciso.
    */
-  private async _reaplicarEscopo(anterior: AdminUser | null): Promise<void> {
+  private _rotaDeEscopo(anterior: AdminUser | null, novo: Record<string, unknown> | null): string | null {
     const alvo = anterior?.estabelecimentoId ?? null;
-    const atual = this.usuario();
-    if (!anterior || alvo === null || !atual || atual.estabelecimentoId === alvo) return;
-    const rota =
-      atual.role === 'ADMIN_GLOBAL' ? '/admin/selecionar-estabelecimento'
-      : atual.role === 'MEDICO' ? '/profissional/selecionar-unidade'
-      : null;
-    if (!rota) return;
-    const res = await firstValueFrom(
-      this.api.post<{ access_token: string }>(rota, { estabelecimento_id: alvo })
-    );
-    if (this._aplicarToken(res.access_token, null)) {
-      localStorage.setItem(this.TOKEN_KEY, res.access_token);
-      this._token.set(res.access_token);
-    }
+    if (!anterior || alvo === null || (novo?.['estabelecimento_id'] ?? null) === alvo) return null;
+    if (anterior.role === 'ADMIN_GLOBAL') return '/admin/selecionar-estabelecimento';
+    if (anterior.role === 'MEDICO') return '/profissional/selecionar-unidade';
+    return null;
   }
 
   /** Access token ausente, ilegível ou vencido (com 5 s de folga). */

@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
@@ -12,8 +12,8 @@ export class ApiService {
     return this.http.get<T>(`${this.base}${path}`);
   }
 
-  post<T>(path: string, body: unknown): Observable<T> {
-    return this.http.post<T>(`${this.base}${path}`, body);
+  post<T>(path: string, body: unknown, options?: { headers?: Record<string, string>; context?: HttpContext }): Observable<T> {
+    return this.http.post<T>(`${this.base}${path}`, body, options);
   }
 
   put<T>(path: string, body: unknown): Observable<T> {

@@ -3,6 +3,7 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, from, switchMap, throwError } from 'rxjs';
 import { AuthAdminService } from './auth-admin.service';
+import { SEM_INTERCEPTOR_DE_SESSAO } from './http-context';
 
 const comToken = (req: HttpRequest<unknown>, token: string) =>
   req.clone({ setHeaders: { Authorization: `Bearer ${token}` } });
@@ -16,7 +17,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const router = inject(Router);
   const token = auth.getToken();
 
-  if (!token) return next(req);
+  if (!token || req.context.get(SEM_INTERCEPTOR_DE_SESSAO)) return next(req);
 
   // Login e refresh nunca disparam renovação (evita laço)
   const ehAuth = req.url.includes('/auth/');

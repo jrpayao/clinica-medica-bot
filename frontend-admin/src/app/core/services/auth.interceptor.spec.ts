@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Injector, runInInjectionContext } from '@angular/core';
-import { HttpErrorResponse, HttpRequest, HttpResponse } from '@angular/common/http';
+import { HttpContext, HttpErrorResponse, HttpRequest, HttpResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom, of, throwError } from 'rxjs';
 import { authInterceptor } from './auth.interceptor';
 import { AuthAdminService, ResultadoRenovacao } from './auth-admin.service';
+import { SEM_INTERCEPTOR_DE_SESSAO } from './http-context';
 
 function montar(token: string | null, renovar: () => Promise<ResultadoRenovacao>, novoToken = 'novo') {
   let atual = token;
@@ -87,6 +88,25 @@ describe('authInterceptor', () => {
     const { rodar, auth } = montar('abc', async () => 'ok');
     const next = vi.fn().mockReturnValue(erro(status));
     await expect(rodar('/v1/clientes', next)).rejects.toBeInstanceOf(HttpErrorResponse);
+    expect(auth.renovar).not.toHaveBeenCalled();
+  });
+
+  it('chamada marcada (reemissão de escopo) não leva token do interceptor e nunca dispara renovação', async () => {
+    const { auth } = montar('velho', async () => 'ok');
+    const injector = Injector.create({
+      providers: [
+        { provide: AuthAdminService, useValue: auth },
+        { provide: Router, useValue: { navigate: vi.fn() } },
+      ],
+    });
+    const req = new HttpRequest('POST', '/v1/admin/selecionar-estabelecimento', {}, {
+      context: new HttpContext().set(SEM_INTERCEPTOR_DE_SESSAO, true),
+    });
+    const next = vi.fn().mockReturnValue(erro(401));
+    await expect(
+      firstValueFrom(runInInjectionContext(injector, () => authInterceptor(req, next))),
+    ).rejects.toBeInstanceOf(HttpErrorResponse);
+    expect(next.mock.calls[0][0].headers.has('Authorization')).toBe(false);
     expect(auth.renovar).not.toHaveBeenCalled();
   });
 

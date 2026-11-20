@@ -140,7 +140,7 @@ describe('AuthAdminService.renovar', () => {
       .mockReturnValueOnce(of({ access_token: global, refresh_token: 'r2', token_type: 'bearer' }))
       .mockReturnValueOnce(of({ access_token: reescopado, token_type: 'bearer', estabelecimento_id: 5 }));
     expect(await auth.renovar()).toBe('ok');
-    expect(api.post).toHaveBeenNthCalledWith(2, '/admin/selecionar-estabelecimento', { estabelecimento_id: 5 });
+    expect(api.post).toHaveBeenNthCalledWith(2, '/admin/selecionar-estabelecimento', { estabelecimento_id: 5 }, expect.objectContaining({ headers: { Authorization: `Bearer ${global}` } }));
     expect(auth.usuario()?.estabelecimentoId).toBe(5);
     expect(auth.getToken()).toBe(reescopado);
   });
@@ -156,8 +156,56 @@ describe('AuthAdminService.renovar', () => {
       .mockReturnValueOnce(of({ access_token: original, refresh_token: 'r2', token_type: 'bearer' }))
       .mockReturnValueOnce(of({ access_token: reescopado }));
     expect(await auth.renovar()).toBe('ok');
-    expect(api.post).toHaveBeenNthCalledWith(2, '/profissional/selecionar-unidade', { estabelecimento_id: 8 });
+    expect(api.post).toHaveBeenNthCalledWith(2, '/profissional/selecionar-unidade', { estabelecimento_id: 8 }, expect.anything());
     expect(auth.usuario()?.estabelecimentoId).toBe(8);
+  });
+});
+
+describe('AuthAdminService.renovar — falha ao reaplicar a unidade', () => {
+  const escopado = () => jwt({ sub: '1', role: 'ADMIN_GLOBAL', estabelecimento_id: 5, exp: futuro() - 1000 });
+  const global = () => jwt({ sub: '1', role: 'ADMIN_GLOBAL', exp: futuro() });
+
+  function comSessaoEscopada() {
+    const token = escopado();
+    localStorage.setItem('admin_token', token);
+    localStorage.setItem('admin_refresh_token', 'refresh-velho');
+    const ctx = montar();
+    ctx.api.post.mockReturnValueOnce(of({ access_token: global(), refresh_token: 'refresh-novo', token_type: 'bearer' }));
+    return { ...ctx, token };
+  }
+
+  it.each([400, 401, 403])('%s ao reaplicar a unidade encerra a sessão, sem travar a renovação', async (status) => {
+    const { auth, api } = comSessaoEscopada();
+    api.post.mockReturnValueOnce(erroHttp(status));
+    const resultado = await Promise.race([
+      auth.renovar(),
+      new Promise((r) => setTimeout(() => r('TRAVOU'), 1000)),
+    ]);
+    expect(resultado).toBe('sessao_invalida');
+    expect(auth.estaAutenticado()).toBe(false);
+  });
+
+  it.each([0, 500, 503])('falha de rede/servidor (%s) ao reaplicar mantém tokens e unidade anteriores', async (status) => {
+    const { auth, api, token } = comSessaoEscopada();
+    api.post.mockReturnValueOnce(erroHttp(status));
+    expect(await auth.renovar()).toBe('sem_conexao');
+    expect(auth.semConexao()).toBe(true);
+    expect(auth.estaAutenticado()).toBe(true);
+    expect(auth.usuario()?.estabelecimentoId).toBe(5);
+    expect(auth.getToken()).toBe(token);
+    expect(localStorage.getItem('admin_token')).toBe(token);
+    expect(localStorage.getItem('admin_refresh_token')).toBe('refresh-velho');
+  });
+
+  it('nada é gravado antes de a reemissão do escopo dar certo', async () => {
+    const { auth, api, token } = comSessaoEscopada();
+    let gravadoDuranteAChamada: string | null = null;
+    api.post.mockImplementationOnce(() => {
+      gravadoDuranteAChamada = localStorage.getItem('admin_token');
+      return erroHttp(0);
+    });
+    await auth.renovar();
+    expect(gravadoDuranteAChamada).toBe(token);
   });
 });
 

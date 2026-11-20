@@ -19,7 +19,10 @@ const ROTAS_DA_UNIDADE = [
  * Rotas do painel liberadas por perfil (primeiro segmento da URL). Perfil ausente daqui não acessa nada:
  * o menu já esconde o resto, e esta lista impede abrir a tela digitando a URL.
  */
-const ROTAS_POR_PERFIL: Record<string, readonly string[]> = {
+/** Rota de passagem (sem conteúdo) usada para recarregar a tela atual; liberada a todo perfil conhecido. */
+const ROTAS_COMUNS = ['/recarregar'] as const;
+
+const ROTAS_POR_PERFIL_BASE: Record<string, readonly string[]> = {
   ADMIN_GLOBAL: [
     ...ROTAS_DA_UNIDADE, '/platform-dashboard', '/estabelecimentos', '/licencas', '/auditoria',
   ],
@@ -27,6 +30,10 @@ const ROTAS_POR_PERFIL: Record<string, readonly string[]> = {
   RECEPCIONISTA: ['/recepcao', '/fila-espera', '/agenda', '/atendimentos', '/clientes', '/profissionais'],
   MEDICO: ['/meu-dia', '/atender', '/agenda', '/meus-pacientes'],
 };
+
+const ROTAS_POR_PERFIL: Record<string, readonly string[]> = Object.fromEntries(
+  Object.entries(ROTAS_POR_PERFIL_BASE).map(([perfil, rotas]) => [perfil, [...rotas, ...ROTAS_COMUNS]]),
+);
 
 const ROTA_INICIAL: Record<string, string> = {
   RECEPCIONISTA: '/recepcao',

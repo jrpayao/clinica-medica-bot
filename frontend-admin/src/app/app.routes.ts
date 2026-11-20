@@ -25,6 +25,11 @@ export const routes: Routes = [
     canActivateChild: [perfilGuard],
     children: [
       { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
+      {
+        path: 'recarregar',
+        loadComponent: () =>
+          import('./shared/components/rota-vazia/rota-vazia.component').then((m) => m.RotaVaziaComponent),
+      },
 
       // ── Todos os roles ──────────────────────────────────────
       {
