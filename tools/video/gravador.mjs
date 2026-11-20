@@ -85,17 +85,19 @@ export async function gravarVideo({
   vw = 1536, vh = 864, dsf = 1.25, // 1536×864 × 1,25 = 1920×1080 nítido com a interface 25% maior
   respiro = 0.8, fim = 3,   // s entre cenas / ao final
   locale = 'pt-BR', timezoneId = 'America/Cuiaba',
+  chromiumArgs = [],        // args extras do Chromium (ex.: câmera simulada)
+  contextOpts = {},         // opções extras do contexto (ex.: permissions, ignoreHTTPSErrors)
 }) {
   const narrDir = path.join(out, 'narracao')
   const { duracoes } = await gerarNarracao(CENAS, { narrDir, voz })
   const browser = await chromium.launch({
-    args: [`--force-device-scale-factor=${dsf}`], // o deviceScaleFactor do contexto NÃO afeta o screencast
+    args: [`--force-device-scale-factor=${dsf}`, ...chromiumArgs], // o deviceScaleFactor do contexto NÃO afeta o screencast
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
   })
   const dirVideo = path.join(out, 'bruto')
   fs.rmSync(dirVideo, { recursive: true, force: true })
   const ctx = await browser.newContext({
-    viewport: { width: vw, height: vh }, deviceScaleFactor: dsf, locale, timezoneId,
+    viewport: { width: vw, height: vh }, deviceScaleFactor: dsf, locale, timezoneId, ...contextOpts,
     recordVideo: { dir: dirVideo, size: { width: Math.round(vw * dsf), height: Math.round(vh * dsf) } },
   })
   await ctx.addInitScript(overlay, { trocas: trocas.map(([re, por]) => ({ s: re.source, f: re.flags, por })) })
@@ -173,7 +175,7 @@ export async function gravarVideo({
     await page.evaluate(() => __vid.marca(false))
     zero = Date.now()
 
-    await roteiro({ page, t, log, falar, marcarCena, aos, mover, caixa, centro, sobre, clicar, rolarPara, realce, legenda, legendaPos, cartaz, conferirTela, pausa, sleep, vw, vh })
+    await roteiro({ durFala: (id, k = 0) => duracoes[CENAS.indexOf(cena(id))][k], page, t, log, falar, marcarCena, aos, mover, caixa, centro, sobre, clicar, rolarPara, realce, legenda, legendaPos, cartaz, conferirTela, pausa, sleep, vw, vh })
 
     await sleep(fim * 1000)
     timeline.total = t()
