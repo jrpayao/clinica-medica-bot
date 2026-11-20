@@ -74,6 +74,7 @@ async def test_indexar_documento_cria_pontos():
         documento_id="doc-001",
         titulo="Protocolo Dor de Cabeca",
         texto=texto,
+        estabelecimento_id=1,
     )
 
     assert num_chunks > 0
@@ -100,6 +101,7 @@ async def test_indexar_documento_vazio_retorna_zero():
         documento_id="doc-002",
         titulo="Vazio",
         texto="",
+        estabelecimento_id=1,
     )
 
     assert num_chunks == 0
@@ -121,6 +123,7 @@ async def test_indexar_documento_payload_tem_texto_chunk():
         documento_id="doc-003",
         titulo="Protocolo Diagnostico",
         texto=texto,
+        estabelecimento_id=1,
     )
 
     call_args = mock_client.upsert.call_args

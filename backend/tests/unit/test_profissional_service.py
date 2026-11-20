@@ -46,6 +46,7 @@ async def test_gerar_slots_um_dia_sem_almoco(service, mock_db):
 
     slots = await service.gerar_slots(
         profissional_id=1,
+        estabelecimento_id=1,
         data_inicio=date(2026, 4, 6),  # segunda-feira
         data_fim=date(2026, 4, 6),
         hora_inicio=time(8, 0),
@@ -69,6 +70,7 @@ async def test_gerar_slots_pula_almoco(service, mock_db):
 
     slots = await service.gerar_slots(
         profissional_id=1,
+        estabelecimento_id=1,
         data_inicio=date(2026, 4, 6),
         data_fim=date(2026, 4, 6),
         hora_inicio=time(8, 0),
@@ -92,6 +94,7 @@ async def test_gerar_slots_pula_fim_de_semana(service, mock_db):
     # seg 6 a dom 12 = 7 dias, mas so seg-sex (5 dias)
     slots = await service.gerar_slots(
         profissional_id=1,
+        estabelecimento_id=1,
         data_inicio=date(2026, 4, 6),   # segunda
         data_fim=date(2026, 4, 12),      # domingo
         hora_inicio=time(8, 0),
@@ -110,6 +113,7 @@ async def test_gerar_slots_medico_inexistente(service, mock_db):
     with pytest.raises(ValueError, match="Profissional nao encontrado"):
         await service.gerar_slots(
             profissional_id=999,
+            estabelecimento_id=1,
             data_inicio=date(2026, 4, 6),
             data_fim=date(2026, 4, 6),
         )

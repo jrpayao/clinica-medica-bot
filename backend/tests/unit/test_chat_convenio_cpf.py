@@ -258,7 +258,20 @@ def _db_para_agendamento(db, cliente_existente=None) -> list:
         resultado = MagicMock()
         sql = str(stmt.compile(compile_kwargs={"literal_binds": True}))
         primeira_tabela = sql.lower().split("from ")[1].split()[0] if "from " in sql.lower() else ""
-        if primeira_tabela == "slots":
+        minusculo = sql.lower()
+        # Conferência de que cliente, especialidade, profissional e carteirinha são da unidade (T164)
+        if (
+            minusculo.startswith(
+                (
+                    "select clientes.id \nfrom",
+                    "select especialidades.id \nfrom",
+                    "select profissional_estabelecimentos.id \nfrom",
+                )
+            )
+            or (minusculo.startswith("select cliente_convenios.id \nfrom") and "cliente_convenios.id =" in minusculo)
+        ):
+            resultado.scalar_one_or_none.return_value = 1
+        elif primeira_tabela == "slots":
             resultado.scalar_one_or_none.return_value = slot
         elif primeira_tabela == "profissionais":
             resultado.scalar_one_or_none.return_value = profissional

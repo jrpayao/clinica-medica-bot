@@ -39,10 +39,18 @@ class ProfissionalService:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
-    async def buscar_por_id(self, profissional_id: int) -> Profissional | None:
-        """Busca profissional por ID global (sem filtro de tenant)."""
+    async def buscar_por_id(self, profissional_id: int, estabelecimento_id: int) -> Profissional | None:
+        """Busca o profissional só se ele atende na unidade (vínculo na junction); senão, None."""
         result = await self.db.execute(
-            select(Profissional).where(Profissional.id == profissional_id)
+            select(Profissional)
+            .join(
+                ProfissionalEstabelecimento,
+                ProfissionalEstabelecimento.profissional_id == Profissional.id,
+            )
+            .where(
+                Profissional.id == profissional_id,
+                ProfissionalEstabelecimento.estabelecimento_id == estabelecimento_id,
+            )
         )
         return result.scalar_one_or_none()
 
@@ -74,9 +82,11 @@ class ProfissionalService:
         )
         return profissional
 
-    async def atualizar(self, profissional_id: int, dados: ProfissionalUpdate) -> Profissional | None:
-        """Atualiza dados globais do profissional."""
-        profissional = await self.buscar_por_id(profissional_id)
+    async def atualizar(
+        self, profissional_id: int, dados: ProfissionalUpdate, estabelecimento_id: int
+    ) -> Profissional | None:
+        """Atualiza os dados do profissional (cadastro compartilhado entre as unidades onde atende)."""
+        profissional = await self.buscar_por_id(profissional_id, estabelecimento_id)
         if not profissional:
             return None
 
@@ -86,19 +96,31 @@ class ProfissionalService:
 
         await self.db.flush()
         await self.db.refresh(profissional)
-        log.info("profissional_atualizado", id=profissional_id)
+        log.info("profissional_atualizado", id=profissional_id, estabelecimento_id=estabelecimento_id)
         return profissional
 
-    async def desativar(self, profissional_id: int) -> Profissional | None:
-        """Desativa profissional globalmente (soft delete)."""
-        profissional = await self.buscar_por_id(profissional_id)
+    async def desativar(self, profissional_id: int, estabelecimento_id: int) -> Profissional | None:
+        """Desativa o profissional na unidade; só desativa o cadastro todo se não atende em mais nenhuma."""
+        profissional = await self.buscar_por_id(profissional_id, estabelecimento_id)
         if not profissional:
             return None
 
-        profissional.ativo = False
+        vinculos = (
+            await self.db.execute(
+                select(ProfissionalEstabelecimento).where(
+                    ProfissionalEstabelecimento.profissional_id == profissional_id
+                )
+            )
+        ).scalars().all()
+        for vinculo in vinculos:
+            if vinculo.estabelecimento_id == estabelecimento_id:
+                vinculo.ativo = False
+        if not any(v.ativo for v in vinculos):
+            profissional.ativo = False
+
         await self.db.flush()
         await self.db.refresh(profissional)
-        log.info("profissional_desativado", id=profissional_id)
+        log.info("profissional_desativado", id=profissional_id, estabelecimento_id=estabelecimento_id)
         return profissional
 
     async def gerar_slots(
@@ -117,7 +139,9 @@ class ProfissionalService:
         if dias_semana is None:
             dias_semana = [0, 1, 2, 3, 4]  # seg-sex
 
-        profissional = await self.buscar_por_id(profissional_id)
+        if estabelecimento_id is None:
+            raise ValueError("Informe a unidade para gerar slots")
+        profissional = await self.buscar_por_id(profissional_id, estabelecimento_id)
         if not profissional:
             raise ValueError("Profissional nao encontrado")
 

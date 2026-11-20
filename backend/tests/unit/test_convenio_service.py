@@ -16,6 +16,13 @@ def db():
     return AsyncMock(spec=AsyncSession)
 
 
+def _existe(db):
+    """Toda conferência de unidade (cliente, convênio, plano) acha o registro."""
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = 1
+    db.execute.return_value = result
+
+
 @pytest.fixture
 def svc(db):
     return ConvenioService(db)
@@ -48,8 +55,9 @@ async def test_criar_convenio(svc, db):
 
 
 async def test_criar_plano(svc, db):
+    _existe(db)
     dados = ConvenioPlanoCreate(nome="Bronze")
-    plano = await svc.criar_plano(convenio_id=1, dados=dados)
+    plano = await svc.criar_plano(convenio_id=1, dados=dados, estabelecimento_id=1)
 
     db.add.assert_called_once()
     db.commit.assert_called_once()
@@ -64,7 +72,8 @@ async def test_adicionar_carteirinha_cliente(svc, db):
         numero_carteirinha="123456789",
         principal=True,
     )
-    carteirinha = await svc.adicionar_carteirinha(cliente_id=5, dados=dados)
+    _existe(db)
+    carteirinha = await svc.adicionar_carteirinha(cliente_id=5, dados=dados, estabelecimento_id=1)
 
     db.add.assert_called_once()
     db.commit.assert_called_once()
@@ -75,8 +84,9 @@ async def test_adicionar_carteirinha_cliente(svc, db):
 async def test_listar_carteirinhas_cliente(svc, db):
     carteirinha = MagicMock(spec=ClienteConvenio)
     result = MagicMock()
+    result.scalar_one_or_none.return_value = 5  # o cliente é da unidade
     result.scalars.return_value.all.return_value = [carteirinha]
     db.execute.return_value = result
 
-    lista = await svc.listar_carteirinhas(cliente_id=5)
+    lista = await svc.listar_carteirinhas(cliente_id=5, estabelecimento_id=1)
     assert len(lista) == 1

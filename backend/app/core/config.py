@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     openrouter_api_key: str = "ollama"
     openrouter_base_url: str = "http://localhost:11434/v1"
 
+    # Embeddings do RAG (Ollama, sem o sufixo /v1)
+    ollama_base_url: str = "http://localhost:11434"
+
     # Modelos IA (Ollama local)
     model_economico: str = "llama3.1:8b"
     model_medico: str = "cniongolo/biomistral:latest"

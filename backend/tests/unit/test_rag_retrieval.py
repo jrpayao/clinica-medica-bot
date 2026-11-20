@@ -33,6 +33,7 @@ async def test_buscar_contexto_retorna_chunks_relevantes():
     contextos = await buscar_contexto(
         client=mock_client,
         embeddings_fn=mock_embeddings,
+        estabelecimento_id=1,
         query="dor de cabeca forte",
     )
 
@@ -56,6 +57,7 @@ async def test_buscar_contexto_sem_resultados():
     contextos = await buscar_contexto(
         client=mock_client,
         embeddings_fn=mock_embeddings,
+        estabelecimento_id=1,
         query="sintoma muito raro inexistente",
     )
 
@@ -87,6 +89,7 @@ async def test_buscar_contexto_respeita_top_k():
     contextos = await buscar_contexto(
         client=mock_client,
         embeddings_fn=mock_embeddings,
+        estabelecimento_id=1,
         query="sintomas gerais",
         top_k=3,
     )
@@ -107,6 +110,7 @@ async def test_buscar_contexto_usa_score_threshold():
     await buscar_contexto(
         client=mock_client,
         embeddings_fn=mock_embeddings,
+        estabelecimento_id=1,
         query="teste",
         score_threshold=0.8,
     )
@@ -137,7 +141,27 @@ async def test_buscar_contexto_retorna_documento_id():
     contextos = await buscar_contexto(
         client=mock_client,
         embeddings_fn=mock_embeddings,
+        estabelecimento_id=1,
         query="busca teste",
     )
 
     assert contextos[0]["documento_id"] == "prot-123"
+
+
+async def test_buscar_contexto_filtra_pela_unidade():
+    """T164: a busca só enxerga documentos da unidade informada."""
+    mock_client = MagicMock()
+    mock_result = MagicMock()
+    mock_result.points = []
+    mock_client.query_points.return_value = mock_result
+
+    async def mock_embeddings(textos):
+        return [[0.1] * 1536 for _ in textos]
+
+    await buscar_contexto(
+        client=mock_client, embeddings_fn=mock_embeddings, query="teste", estabelecimento_id=7
+    )
+
+    condicao = mock_client.query_points.call_args[1]["query_filter"].must[0]
+    assert condicao.key == "estabelecimento_id"
+    assert condicao.match.value == 7

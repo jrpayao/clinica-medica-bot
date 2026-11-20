@@ -49,6 +49,7 @@ async def test_agendar_consulta_sucesso(service, mock_db):
     """RF: Agendar consulta reserva o slot."""
     slot_mock = MagicMock()
     slot_mock.id = 1
+    slot_mock.profissional_id = 1
     slot_mock.status = SlotStatus.DISPONIVEL
     mock_db.execute.return_value.scalar_one_or_none.return_value = slot_mock
 
@@ -80,6 +81,7 @@ async def test_agendar_consulta_slot_ja_ocupado(service, mock_db):
     """RF: Slot AGENDADO nao pode ser reservado por outro paciente."""
     slot_mock = MagicMock()
     slot_mock.id = 1
+    slot_mock.profissional_id = 1
     slot_mock.status = SlotStatus.AGENDADO
     mock_db.execute.return_value.scalar_one_or_none.return_value = slot_mock
 

@@ -9,6 +9,8 @@ from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.especialidade import Especialidade
 from app.models.profissional import Profissional
 from app.models.cliente import Cliente
+from app.models.cliente_convenio import ClienteConvenio
+from app.models.profissional_estabelecimento import ProfissionalEstabelecimento
 from app.models.slot import Slot, SlotStatus
 from app.models.teleconsulta import Modalidade
 from app.schemas.atendimento import AtendimentoCreate
@@ -100,6 +102,8 @@ class AgendaService:
         if not slot:
             raise SlotNaoEncontradoError("Slot nao encontrado")
 
+        await self._garantir_referencias_da_unidade(dados, slot, estabelecimento_id)
+
         if slot.status != SlotStatus.DISPONIVEL:
             raise SlotIndisponivelError("Slot nao esta disponivel para agendamento")
 
@@ -128,6 +132,47 @@ class AgendaService:
             estabelecimento_id=estabelecimento_id,
         )
         return atendimento
+
+    async def _garantir_referencias_da_unidade(
+        self, dados: AtendimentoCreate, slot: Slot, estabelecimento_id: int
+    ) -> None:
+        """Cliente, profissional, especialidade e carteirinha do pedido têm de ser da unidade (404 se não)."""
+        if slot.profissional_id != dados.profissional_id:
+            raise SlotNaoEncontradoError("Slot nao encontrado")
+        for modelo, registro_id, nome in (
+            (Cliente, dados.cliente_id, "Cliente"),
+            (Especialidade, dados.especialidade_id, "Especialidade"),
+        ):
+            achado = (
+                await self.db.execute(
+                    select(modelo.id).where(
+                        modelo.id == registro_id, modelo.estabelecimento_id == estabelecimento_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if achado is None:
+                raise SlotNaoEncontradoError(f"{nome} nao encontrado")
+        atende = (
+            await self.db.execute(
+                select(ProfissionalEstabelecimento.id).where(
+                    ProfissionalEstabelecimento.profissional_id == dados.profissional_id,
+                    ProfissionalEstabelecimento.estabelecimento_id == estabelecimento_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if atende is None:
+            raise SlotNaoEncontradoError("Profissional nao encontrado")
+        if dados.cliente_convenio_id is not None:
+            carteirinha = (
+                await self.db.execute(
+                    select(ClienteConvenio.id).where(
+                        ClienteConvenio.id == dados.cliente_convenio_id,
+                        ClienteConvenio.cliente_id == dados.cliente_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if carteirinha is None:
+                raise SlotNaoEncontradoError("Carteirinha nao encontrada")
 
     async def cancelar_consulta(
         self,

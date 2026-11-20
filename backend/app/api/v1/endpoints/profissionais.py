@@ -33,9 +33,10 @@ async def buscar_profissional(
     profissional_id: int,
     db: AsyncSession = Depends(get_db),
     _: dict = Depends(require_staff),
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
 ) -> ProfissionalResponse:
     service = ProfissionalService(db)
-    profissional = await service.buscar_por_id(profissional_id)
+    profissional = await service.buscar_por_id(profissional_id, estabelecimento_id)
     if not profissional:
         raise HTTPException(status_code=404, detail="Profissional nao encontrado")
     return profissional
@@ -67,9 +68,10 @@ async def atualizar_profissional(
     current_user: dict = Depends(
         require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO")
     ),
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
 ) -> ProfissionalResponse:
     service = ProfissionalService(db)
-    profissional = await service.atualizar(profissional_id, dados)
+    profissional = await service.atualizar(profissional_id, dados, estabelecimento_id)
     if not profissional:
         raise HTTPException(status_code=404, detail="Profissional nao encontrado")
     return profissional
@@ -82,9 +84,10 @@ async def desativar_profissional(
     current_user: dict = Depends(
         require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO")
     ),
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
 ) -> ProfissionalResponse:
     service = ProfissionalService(db)
-    profissional = await service.desativar(profissional_id)
+    profissional = await service.desativar(profissional_id, estabelecimento_id)
     if not profissional:
         raise HTTPException(status_code=404, detail="Profissional nao encontrado")
     return profissional

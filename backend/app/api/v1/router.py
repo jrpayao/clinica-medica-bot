@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import require_role, verificar_licenca_ativa
+from app.api.v1.dependencies import require_estabelecimento, require_role, verificar_licenca_ativa
 from app.api.v1.endpoints import (
     acoes,
     admin_dashboard,
@@ -79,20 +79,28 @@ _cc_router = APIRouter(prefix="/clientes/{cliente_id}/convenios", tags=["Carteir
 @_cc_router.get("", response_model=list[ClienteConvenioOut])
 async def listar_carteirinhas(
     cliente_id: int,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA"))],
 ):
-    return await ConvenioService(db).listar_carteirinhas(cliente_id)
+    lista = await ConvenioService(db).listar_carteirinhas(cliente_id, estabelecimento_id)
+    if lista is None:
+        raise HTTPException(status_code=404, detail="Cliente não encontrado")
+    return lista
 
 
 @_cc_router.post("", response_model=ClienteConvenioOut, status_code=status.HTTP_201_CREATED)
 async def adicionar_carteirinha(
     cliente_id: int,
     dados: ClienteConvenioCreate,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA"))],
 ):
-    return await ConvenioService(db).adicionar_carteirinha(cliente_id, dados)
+    cc = await ConvenioService(db).adicionar_carteirinha(cliente_id, dados, estabelecimento_id)
+    if cc is None:
+        raise HTTPException(status_code=404, detail="Cliente, convênio ou plano não encontrado")
+    return cc
 
 
 @_cc_router.patch("/{cc_id}", response_model=ClienteConvenioOut)
@@ -100,10 +108,11 @@ async def atualizar_carteirinha(
     cliente_id: int,
     cc_id: int,
     dados: ClienteConvenioUpdate,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA"))],
 ):
-    cc = await ConvenioService(db).atualizar_carteirinha(cc_id, dados)
+    cc = await ConvenioService(db).atualizar_carteirinha(cliente_id, cc_id, dados, estabelecimento_id)
     if not cc:
         raise HTTPException(status_code=404, detail="Carteirinha não encontrada")
     return cc
@@ -124,20 +133,25 @@ _prof_ta_router = APIRouter(
 @_prof_ta_router.get("", response_model=list[_TAOut])
 async def listar_tipos_profissional(
     profissional_id: int,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA"))],
 ):
-    return await _TASvc(db).listar_tipos_do_profissional(profissional_id)
+    tipos = await _TASvc(db).listar_tipos_do_profissional(profissional_id, estabelecimento_id)
+    if tipos is None:
+        raise HTTPException(status_code=404, detail="Profissional não encontrado")
+    return tipos
 
 
 @_prof_ta_router.post("/{tipo_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def vincular_tipo_profissional(
     profissional_id: int,
     tipo_id: int,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO"))],
 ):
-    ok = await _TASvc(db).vincular_profissional(profissional_id, tipo_id)
+    ok = await _TASvc(db).vincular_profissional(profissional_id, tipo_id, estabelecimento_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Profissional ou tipo não encontrado")
 
@@ -146,10 +160,11 @@ async def vincular_tipo_profissional(
 async def desvincular_tipo_profissional(
     profissional_id: int,
     tipo_id: int,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO"))],
 ):
-    ok = await _TASvc(db).desvincular_profissional(profissional_id, tipo_id)
+    ok = await _TASvc(db).desvincular_profissional(profissional_id, tipo_id, estabelecimento_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Profissional ou tipo não encontrado")
 

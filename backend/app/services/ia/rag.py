@@ -1,11 +1,25 @@
 """Servico RAG — Retrieval-Augmented Generation.
 
 Gerencia collection Qdrant, ingestao de documentos e retrieval.
+
+Isolamento por unidade: a collection e compartilhada, mas todo ponto leva `estabelecimento_id`
+no payload e toda busca filtra por ele. O id do ponto tambem inclui a unidade, para o mesmo
+`documento_id` em unidades diferentes nao se sobrescrever.
 """
+
+import hashlib
 
 import structlog
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchValue,
+    PayloadSchemaType,
+    PointStruct,
+    VectorParams,
+)
 
 from app.core.config import settings
 
@@ -35,6 +49,12 @@ def criar_collection_se_nao_existe(client: QdrantClient) -> None:
             distance=Distance.COSINE,
         ),
     )
+    # Indice do campo usado em todo filtro de busca (a unidade)
+    client.create_payload_index(
+        collection_name=COLLECTION_NAME,
+        field_name="estabelecimento_id",
+        field_schema=PayloadSchemaType.INTEGER,
+    )
     log.info("qdrant_collection_criada", collection=COLLECTION_NAME)
 
 
@@ -48,11 +68,9 @@ def health_check_qdrant(client: QdrantClient) -> dict:
             "exists": exists,
         }
     except Exception as e:
+        # O detalhe (host, porta) fica no log; a resposta nao revela a infraestrutura.
         log.error("qdrant_health_check_falhou", erro=str(e))
-        return {
-            "status": "erro",
-            "erro": str(e),
-        }
+        return {"status": "erro"}
 
 
 def chunk_texto(texto: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
@@ -81,12 +99,20 @@ def chunk_texto(texto: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_O
     return chunks
 
 
+def _id_do_ponto(estabelecimento_id: int, documento_id: str, indice: int) -> int:
+    """Id estavel (o hash() do Python muda a cada processo) e distinto por unidade; int64 positivo."""
+    resumo = hashlib.sha256(f"{estabelecimento_id}:{documento_id}:{indice}".encode()).digest()
+    return int.from_bytes(resumo[:8], "big") & 0x7FFFFFFFFFFFFFFF
+
+
 async def indexar_documento(
     client: QdrantClient,
     embeddings_fn,
     documento_id: str,
     titulo: str,
     texto: str,
+    *,
+    estabelecimento_id: int,
 ) -> int:
     """Faz chunking, embedding e indexacao de um documento no Qdrant.
 
@@ -96,6 +122,7 @@ async def indexar_documento(
         documento_id: ID unico do documento.
         titulo: Titulo do documento.
         texto: Texto completo do documento.
+        estabelecimento_id: Unidade dona do documento (gravada no payload).
 
     Returns:
         Numero de chunks indexados.
@@ -110,12 +137,13 @@ async def indexar_documento(
     # Criar pontos para o Qdrant
     points = []
     for i, (chunk, vector) in enumerate(zip(chunks, vectors)):
-        point_id = hash(f"{documento_id}:{i}") & 0x7FFFFFFFFFFFFFFF  # positive int64
+        point_id = _id_do_ponto(estabelecimento_id, documento_id, i)
         points.append(
             PointStruct(
                 id=point_id,
                 vector=vector,
                 payload={
+                    "estabelecimento_id": estabelecimento_id,
                     "documento_id": documento_id,
                     "titulo": titulo,
                     "chunk_index": i,
@@ -139,6 +167,8 @@ async def buscar_contexto(
     client: QdrantClient,
     embeddings_fn,
     query: str,
+    *,
+    estabelecimento_id: int,
     top_k: int = 3,
     score_threshold: float = 0.7,
 ) -> list[dict]:
@@ -148,6 +178,7 @@ async def buscar_contexto(
         client: QdrantClient configurado.
         embeddings_fn: Funcao async que recebe lista de textos e retorna embeddings.
         query: Texto da busca.
+        estabelecimento_id: So devolve documentos desta unidade.
         top_k: Numero maximo de resultados.
         score_threshold: Score minimo para considerar relevante.
 
@@ -159,6 +190,9 @@ async def buscar_contexto(
     results = client.query_points(
         collection_name=COLLECTION_NAME,
         query=query_vector,
+        query_filter=Filter(
+            must=[FieldCondition(key="estabelecimento_id", match=MatchValue(value=estabelecimento_id))]
+        ),
         limit=top_k,
         score_threshold=score_threshold,
     )

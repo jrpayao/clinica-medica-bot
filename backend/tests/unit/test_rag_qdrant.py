@@ -86,4 +86,4 @@ def test_health_check_falha():
     result = health_check_qdrant(mock_client)
 
     assert result["status"] == "erro"
-    assert "Connection refused" in result["erro"]
+    assert "erro" not in result  # o detalhe fica no log, não na resposta

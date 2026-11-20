@@ -36,10 +36,11 @@ async def criar_tipo(
 async def atualizar_tipo(
     tipo_id: int,
     dados: TipoAtendimentoUpdate,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role(*_ADMIN))],
 ):
-    tipo = await TipoAtendimentoService(db).atualizar(tipo_id, dados)
+    tipo = await TipoAtendimentoService(db).atualizar(tipo_id, dados, estabelecimento_id)
     if not tipo:
         raise HTTPException(status_code=404, detail="Tipo de atendimento não encontrado")
     return tipo
@@ -48,17 +49,12 @@ async def atualizar_tipo(
 @router.get("/{tipo_id}/profissionais", response_model=list[int])
 async def listar_profissionais_do_tipo(
     tipo_id: int,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_role("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA"))],
 ):
     """Retorna IDs dos profissionais vinculados a este tipo de atendimento."""
-    from sqlalchemy import select
-
-    from app.models.tipo_atendimento import profissional_tipo_atendimentos
-
-    result = await db.execute(
-        select(profissional_tipo_atendimentos.c.profissional_id).where(
-            profissional_tipo_atendimentos.c.tipo_atendimento_id == tipo_id
-        )
-    )
-    return [row[0] for row in result.fetchall()]
+    ids = await TipoAtendimentoService(db).listar_profissionais_do_tipo(tipo_id, estabelecimento_id)
+    if ids is None:
+        raise HTTPException(status_code=404, detail="Tipo de atendimento não encontrado")
+    return ids

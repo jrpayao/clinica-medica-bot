@@ -47,32 +47,40 @@ async def test_criar_tipo(svc, db):
 
 async def test_atualizar_tipo(svc, db):
     tipo_existente = MagicMock(spec=TipoAtendimento)
-    db.get.return_value = tipo_existente
+    db.execute.return_value.scalar_one_or_none = MagicMock(return_value=tipo_existente)
 
     dados = TipoAtendimentoUpdate(ativo=False)
-    resultado = await svc.atualizar(tipo_id=1, dados=dados)
+    resultado = await svc.atualizar(tipo_id=1, dados=dados, estabelecimento_id=1)
 
     db.commit.assert_called_once()
     assert resultado is tipo_existente
 
 
 async def test_atualizar_tipo_nao_encontrado(svc, db):
-    db.get.return_value = None
+    db.execute.return_value.scalar_one_or_none = MagicMock(return_value=None)
 
     dados = TipoAtendimentoUpdate(nome="Novo Nome")
-    resultado = await svc.atualizar(tipo_id=999, dados=dados)
+    resultado = await svc.atualizar(tipo_id=999, dados=dados, estabelecimento_id=1)
 
     assert resultado is None
 
 
 async def test_vincular_profissional(svc, db):
-    profissional = MagicMock()
-    profissional.tipos_atendimento = []
-    tipo = MagicMock(spec=TipoAtendimento)
-    db.get.side_effect = [profissional, tipo]
+    def resposta(**atributos):
+        r = MagicMock()
+        for nome, valor in atributos.items():
+            setattr(r, nome, MagicMock(return_value=valor))
+        return r
 
-    result = await svc.vincular_profissional(profissional_id=1, tipo_id=2)
+    db.execute.side_effect = [
+        resposta(scalar_one_or_none=1),  # o profissional atende na unidade
+        resposta(scalar_one_or_none=MagicMock(spec=TipoAtendimento)),  # o tipo é da unidade
+        resposta(first=None),  # ainda não vinculado
+        MagicMock(),  # insert do vínculo
+    ]
+
+    result = await svc.vincular_profissional(profissional_id=1, tipo_id=2, estabelecimento_id=1)
 
     assert result is True
-    assert tipo in profissional.tipos_atendimento
+    assert db.execute.await_count == 4
     db.commit.assert_called_once()
