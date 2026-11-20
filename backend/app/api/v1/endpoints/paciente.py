@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.dependencies import get_cliente_atual
 from app.core.database import get_db
 from app.core.redis import get_redis_client
+from app.core.tempo import agora_local, fuso_do_estabelecimento
 from app.models.atendimento import Atendimento, AtendimentoStatus, MotivoCancelamento
 from app.models.cliente import Cliente
 from app.models.especialidade import Especialidade
@@ -31,8 +32,11 @@ router = APIRouter(prefix="/paciente", tags=["Paciente"])
 STATUS_CANCELAVEIS = (AtendimentoStatus.AGENDADA, AtendimentoStatus.CONFIRMADA)
 
 
-def _consulta_do_paciente(atendimento: Atendimento, slot: Slot, profissional: str, especialidade: str) -> AtendimentoPacienteOut:
-    futura = datetime.combine(slot.data, slot.hora_inicio) > datetime.now()
+def _consulta_do_paciente(
+    atendimento: Atendimento, slot: Slot, profissional: str, especialidade: str, agora: datetime
+) -> AtendimentoPacienteOut:
+    """`agora` é o relógio da unidade: slots guardam data e hora locais, e o servidor roda em UTC."""
+    futura = datetime.combine(slot.data, slot.hora_inicio) > agora
     return AtendimentoPacienteOut(
         id=atendimento.id,
         data=slot.data,
@@ -62,9 +66,9 @@ async def _consultas_do_paciente(
     if atendimento_id is not None:
         consulta = consulta.where(Atendimento.id == atendimento_id)
     linhas = (await db.execute(consulta)).all()
-    consultas = [_consulta_do_paciente(a, s, prof, esp) for a, s, prof, esp in linhas]
+    agora = agora_local(await fuso_do_estabelecimento(db, cliente.estabelecimento_id))
+    consultas = [_consulta_do_paciente(a, s, prof, esp, agora) for a, s, prof, esp in linhas]
     inicio = {c.id: datetime.combine(c.data, c.hora_inicio) for c in consultas}
-    agora = datetime.now()
     proximas = sorted((c for c in consultas if inicio[c.id] >= agora), key=lambda c: inicio[c.id])
     passadas = sorted((c for c in consultas if inicio[c.id] < agora), key=lambda c: inicio[c.id], reverse=True)
     return proximas + passadas
@@ -96,7 +100,8 @@ async def cancelar_meu_atendimento(
     propria = await _consultas_do_paciente(db, cliente, atendimento_id)
     if not propria:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Atendimento nao encontrado")
-    if propria[0].status not in STATUS_CANCELAVEIS:
+    if not propria[0].pode_cancelar:
+        # Já cancelada, em atendimento, realizada, ou com horário de início passado
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Esta consulta não pode mais ser cancelada pelo portal. Fale com a recepção.",

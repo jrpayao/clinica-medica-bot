@@ -231,3 +231,59 @@ async def test_cancelamento_exige_motivo(db_session, async_client):
     )
 
     assert resposta.status_code == 422
+
+
+async def test_nao_cancela_consulta_que_ja_passou(db_session, async_client):
+    est, _, prof, cliente = await _cenario(db_session)
+    slot = await criar_slot(db_session, est, prof, data=date.today() - timedelta(days=1), hora=time(9, 0))
+    atendimento = await criar_atendimento(db_session, slot, cliente, prof)
+
+    resposta = await async_client.post(
+        f"/v1/paciente/atendimentos/{atendimento.id}/cancelar",
+        json={"motivo": "Desistência"},
+        headers=_paciente(est, cliente),
+    )
+
+    assert resposta.status_code == 409
+    assert atendimento.status == AtendimentoStatus.AGENDADA
+
+
+async def test_nao_cancela_consulta_que_ja_comecou(db_session, async_client):
+    """Início há 10 minutos, no relógio da unidade: já é da recepção."""
+
+    from app.core.tempo import agora_local
+
+    est, _, prof, cliente = await _cenario(db_session)
+    inicio = agora_local(est.timezone) - timedelta(minutes=10)
+    if inicio.date() != agora_local(est.timezone).date():
+        pytest.skip("Perto da meia-noite: o início cairia no dia anterior")
+    slot = await criar_slot(db_session, est, prof, data=inicio.date(), hora=time(inicio.hour, inicio.minute))
+    atendimento = await criar_atendimento(db_session, slot, cliente, prof)
+
+    resposta = await async_client.post(
+        f"/v1/paciente/atendimentos/{atendimento.id}/cancelar",
+        json={"motivo": "Desistência"},
+        headers=_paciente(est, cliente),
+    )
+
+    assert resposta.status_code == 409
+    assert atendimento.status == AtendimentoStatus.AGENDADA
+
+
+async def test_pode_cancelar_usa_o_relogio_da_unidade(db_session, async_client):
+    """O servidor roda em UTC: a conta de 'já passou' é no fuso da unidade, não no do servidor."""
+    from datetime import datetime
+    from unittest.mock import patch as _patch
+
+    est, _, prof, cliente = await _cenario(db_session)
+    slot = await criar_slot(db_session, est, prof, data=date(2030, 6, 1), hora=time(9, 0))
+    await criar_atendimento(db_session, slot, cliente, prof)
+
+    # Relógio da unidade 1h antes da consulta: dá para cancelar, mesmo que o relógio do servidor diga outra coisa.
+    with _patch("app.api.v1.endpoints.paciente.agora_local", return_value=datetime(2030, 6, 1, 8, 0)):
+        antes = await async_client.get("/v1/paciente/atendimentos", headers=_paciente(est, cliente))
+    with _patch("app.api.v1.endpoints.paciente.agora_local", return_value=datetime(2030, 6, 1, 9, 30)):
+        depois = await async_client.get("/v1/paciente/atendimentos", headers=_paciente(est, cliente))
+
+    assert antes.json()[0]["pode_cancelar"] is True
+    assert depois.json()[0]["pode_cancelar"] is False
