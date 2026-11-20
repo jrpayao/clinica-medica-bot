@@ -2,10 +2,18 @@
   <h2>Meus Agendamentos</h2>
 
   @if (agendamentos.carregando()) {
-    <p class="loading">Carregando...</p>
+    <p class="loading" role="status">Carregando...</p>
   }
 
-  @if (!agendamentos.carregando() && agendamentos.consultas().length === 0) {
+  @if (agendamentos.erro()) {
+    <p class="erro" role="alert">{{ agendamentos.erro() }}</p>
+  }
+
+  @if (erroCancelar()) {
+    <p class="erro" role="alert">{{ erroCancelar() }}</p>
+  }
+
+  @if (!agendamentos.carregando() && !agendamentos.erro() && agendamentos.consultas().length === 0) {
     <p class="empty">Nenhum agendamento encontrado.</p>
   }
 
@@ -13,43 +21,41 @@
     @for (consulta of agendamentos.consultas(); track consulta.id) {
       <div class="card" [class]="'status-' + consulta.status.toLowerCase()">
         <div class="card-header">
-          <span class="badge">{{ consulta.status }}</span>
-          <span class="data">{{ consulta.created_at | date:'dd/MM/yyyy HH:mm' }}</span>
+          <span class="badge">{{ rotuloStatus(consulta.status) }}</span>
+          <span class="data">{{ dataBR(consulta) }} · {{ horario(consulta) }}</span>
         </div>
         <div class="card-body">
-          <p><strong>Tipo:</strong> {{ consulta.tipo }}</p>
-          <p><strong>Urgencia:</strong> {{ consulta.urgencia }}</p>
-          @if (consulta.observacoes) {
-            <p class="obs">{{ consulta.observacoes }}</p>
-          }
+          <p><strong>Profissional:</strong> {{ consulta.profissional_nome }}</p>
+          <p><strong>Especialidade:</strong> {{ consulta.especialidade_nome }}</p>
+          <p><strong>Modalidade:</strong> {{ consulta.modalidade === 'ONLINE' ? 'Online' : 'Presencial' }}</p>
         </div>
-        @if (consulta.status === 'AGENDADA') {
+        @if (consulta.pode_cancelar) {
           <div class="card-actions">
             @if (confirmarCancelarId() === consulta.id) {
               <div class="cancelar-form">
+                <label class="sr-only" [for]="'motivo-' + consulta.id">Motivo do cancelamento</label>
                 <input
                   type="text"
+                  [id]="'motivo-' + consulta.id"
                   name="motivo"
                   placeholder="Motivo do cancelamento"
+                  maxlength="500"
                   [value]="motivoCancelar()"
                   (input)="onMotivoInput($event)"
                 />
                 <div class="cancelar-btns">
                   <button
                     class="btn-cancelar"
+                    type="button"
                     (click)="confirmarCancelamento(consulta.id)"
-                    [disabled]="!motivoCancelar().trim() || cancelandoId() === consulta.id"
-                  >Confirmar</button>
-                  <button class="btn-ghost" type="button" (click)="fecharCancelamento()">Cancelar</button>
+                    [disabled]="motivoCancelar().trim().length < 3 || cancelandoId() === consulta.id"
+                  >{{ cancelandoId() === consulta.id ? 'Cancelando...' : 'Confirmar' }}</button>
+                  <button class="btn-ghost" type="button" (click)="fecharCancelamento()">Voltar</button>
                 </div>
               </div>
             } @else {
-              <button
-                class="btn-cancelar"
-                (click)="abrirCancelamento(consulta.id)"
-                [disabled]="cancelandoId() === consulta.id"
-              >
-                {{ cancelandoId() === consulta.id ? 'Cancelando...' : 'Cancelar consulta' }}
+              <button class="btn-cancelar" type="button" (click)="abrirCancelamento(consulta.id)">
+                Cancelar consulta
               </button>
             }
           </div>

@@ -1,6 +1,13 @@
 <div class="portal-container">
   <header class="portal-header">
     <h1>{{ title() }}</h1>
+    @if (auth.estaAutenticado()) {
+      <nav class="portal-nav" aria-label="Menu do paciente">
+        <a routerLink="/chat">Chat</a>
+        <a routerLink="/agendamentos">Meus agendamentos</a>
+        <button type="button" (click)="sair()">Sair</button>
+      </nav>
+    }
   </header>
   <main>
     <router-outlet />

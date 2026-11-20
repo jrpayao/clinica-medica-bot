@@ -15,17 +15,10 @@ export class AuthComponent {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
 
-  // Modo: paciente (CPF+SMS) ou equipe (email+senha)
-  readonly modo = signal<'paciente' | 'equipe'>('paciente');
-
-  // Fluxo paciente
+  // Login do paciente: CPF + código enviado por WhatsApp
   readonly etapa = signal<'cpf' | 'codigo'>('cpf');
   readonly cpf = signal('');
   readonly codigo = signal('');
-
-  // Fluxo equipe
-  readonly email = signal('');
-  readonly senha = signal('');
 
   readonly carregando = signal(false);
   readonly erro = signal('');
@@ -43,14 +36,6 @@ export class AuthComponent {
     this.codigo.set((event.target as HTMLInputElement).value.replace(/\D/g, '').slice(0, 6));
   }
 
-  onEmailInput(event: Event): void {
-    this.email.set((event.target as HTMLInputElement).value);
-  }
-
-  onSenhaInput(event: Event): void {
-    this.senha.set((event.target as HTMLInputElement).value);
-  }
-
   formatarCpf(valor: string): void {
     const nums = valor.replace(/\D/g, '').slice(0, 11);
     let fmt = nums;
@@ -60,15 +45,15 @@ export class AuthComponent {
     this.cpf.set(fmt);
   }
 
-  // ── Paciente: solicitar SMS ───────────────────────────────────────────────
+  // ── Solicitar o código (enviado por WhatsApp) ─────────────────────────────
   async solicitarSms(): Promise<void> {
     this.carregando.set(true);
     this.erro.set('');
     try {
       await this.auth.solicitarSms(this.cpfNumerosOnly);
       this.etapa.set('codigo');
-    } catch {
-      this.erro.set('Não foi possível pedir o código agora. Aguarde alguns minutos e tente novamente.');
+    } catch (e: unknown) {
+      this.erro.set(this.mensagemDoLimite(e) ?? 'Não foi possível pedir o código agora. Aguarde alguns minutos e tente novamente.');
     } finally {
       this.carregando.set(false);
     }
@@ -80,30 +65,16 @@ export class AuthComponent {
     try {
       await this.auth.verificarSms(this.cpfNumerosOnly, this.codigo());
       await this.router.navigate(['/chat']);
-    } catch {
-      this.erro.set('Código inválido ou expirado. Tente novamente.');
+    } catch (e: unknown) {
+      this.erro.set(this.mensagemDoLimite(e) ?? 'Código inválido ou expirado. Tente novamente.');
     } finally {
       this.carregando.set(false);
     }
   }
 
-  // ── Equipe: login com email e senha ───────────────────────────────────────
-  async loginEquipe(): Promise<void> {
-    this.carregando.set(true);
-    this.erro.set('');
-    try {
-      await this.auth.loginInterno(this.email(), this.senha());
-      await this.router.navigate(['/chat']);
-    } catch {
-      this.erro.set('E-mail ou senha incorretos.');
-    } finally {
-      this.carregando.set(false);
-    }
-  }
-
-  trocarModo(novo: 'paciente' | 'equipe'): void {
-    this.modo.set(novo);
-    this.etapa.set('cpf');
-    this.erro.set('');
+  /** Excesso de tentativas (429): o backend explica quanto esperar. */
+  private mensagemDoLimite(e: unknown): string | null {
+    const err = e as { status?: number; error?: { detail?: unknown } };
+    return err?.status === 429 && typeof err.error?.detail === 'string' ? err.error.detail : null;
   }
 }

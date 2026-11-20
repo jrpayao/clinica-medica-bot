@@ -1,19 +1,23 @@
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef,
   Component,
   ElementRef,
-  ViewChild,
+  Injector,
+  OnDestroy,
+  OnInit,
   afterNextRender,
+  effect,
   inject,
   signal,
-  OnInit,
-  OnDestroy,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
-import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ChatService, Convenio } from '../../core/services/chat.service';
+import { formatarMensagemHtml } from '../../core/util/formatar-mensagem';
+
+/** Mesmo limite do backend (T167): mensagens maiores são recusadas. */
+export const MAX_CARACTERES = 1000;
 
 @Component({
   selector: 'app-chat',
@@ -25,67 +29,63 @@ import { ChatService, Convenio } from '../../core/services/chat.service';
 })
 export class ChatComponent implements OnInit, OnDestroy {
   readonly chat = inject(ChatService);
+  private readonly injector = inject(Injector);
+  readonly maxCaracteres = MAX_CARACTERES;
   readonly inputMensagem = signal('');
   readonly erroSessao = signal('');
-  private readonly cdr = inject(ChangeDetectorRef);
-  private readonly sanitizer = inject(DomSanitizer);
 
-  @ViewChild('messagesContainer') messagesContainer!: ElementRef<HTMLDivElement>;
+  private readonly messagesContainer = viewChild<ElementRef<HTMLDivElement>>('messagesContainer');
 
-  async ngOnInit(): Promise<void> {
-    try {
-      const token = await this.chat.criarSessao();
-      this.chat.conectar(token);
-      this._watchMensagens();
-    } catch (err: any) {
-      const detail = err?.error?.detail ?? 'Erro ao iniciar sessão de chat.';
-      this.erroSessao.set(detail);
-    }
+  constructor() {
+    // Rola para o fim sempre que chega mensagem ou o indicador de digitação muda
+    effect(() => {
+      this.chat.mensagens();
+      this.chat.digitando();
+      afterNextRender(() => this._scrollToBottom(), { injector: this.injector });
+    });
+  }
+
+  ngOnInit(): void {
+    void this.iniciar();
   }
 
   ngOnDestroy(): void {
     this.chat.desconectar();
   }
 
-  private _watchMensagens(): void {
-    // Observar mudanças nas mensagens para auto-scroll
-    let count = 0;
-    const check = () => {
-      const current = this.chat.mensagens().length;
-      if (current !== count) {
-        count = current;
-        this.cdr.markForCheck();
-        setTimeout(() => this._scrollToBottom(), 50);
-      }
-      if (!this.chat.conectado() && this.chat.mensagens().length === 0) return;
-      requestAnimationFrame(check);
-    };
-    requestAnimationFrame(check);
+  /** Abre uma sessão de chat e conecta; falhas (inclusive recusas do backend) viram aviso na tela. */
+  async iniciar(): Promise<void> {
+    this.erroSessao.set('');
+    try {
+      const token = await this.chat.criarSessao();
+      this.chat.conectar(token);
+    } catch (err: unknown) {
+      const detail = (err as { error?: { detail?: unknown } })?.error?.detail;
+      this.erroSessao.set(typeof detail === 'string' ? detail : 'Erro ao iniciar sessão de chat.');
+    }
+  }
+
+  /** Reabre a conexão da mesma conversa. */
+  reconectar(): void {
+    this.chat.reconectarManual();
+  }
+
+  /** Descarta a conversa atual (expirada) e começa outra. */
+  async novaConversa(): Promise<void> {
+    this.chat.desconectar();
+    await this.iniciar();
   }
 
   private _scrollToBottom(): void {
-    const el = this.messagesContainer?.nativeElement;
+    const el = this.messagesContainer()?.nativeElement;
     if (el) el.scrollTop = el.scrollHeight;
   }
 
   enviar(): void {
     const msg = this.inputMensagem().trim();
-    if (!msg) return;
+    if (!msg || msg.length > MAX_CARACTERES) return;
     this.chat.enviar(msg);
     this.inputMensagem.set('');
-    setTimeout(() => this._scrollToBottom(), 100);
-  }
-
-  async reconectar(): Promise<void> {
-    this.erroSessao.set('');
-    try {
-      const token = await this.chat.criarSessao();
-      this.chat.conectar(token);
-      this._watchMensagens();
-    } catch (err: any) {
-      const detail = err?.error?.detail ?? 'Erro ao reconectar.';
-      this.erroSessao.set(detail);
-    }
   }
 
   selecionarConvenio(conv: Convenio): void {
@@ -93,14 +93,8 @@ export class ChatComponent implements OnInit, OnDestroy {
     this.chat.enviarQuickReply(`Sim, meu convênio é ${conv.nome}`);
   }
 
-  formatarMensagem(texto: string): SafeHtml {
-    const html = texto
-      // Negrito **texto**
-      .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-      // Bullet points: linhas começando com "* " ou "- "
-      .replace(/^[\*\-] (.+)$/gm, '• $1')
-      // Quebras de linha
-      .replace(/\n/g, '<br>');
-    return this.sanitizer.bypassSecurityTrustHtml(html);
+  /** HTML já escapado; o Angular ainda o sanitiza ao ligar em [innerHTML]. */
+  formatarMensagem(texto: string): string {
+    return formatarMensagemHtml(texto);
   }
 }

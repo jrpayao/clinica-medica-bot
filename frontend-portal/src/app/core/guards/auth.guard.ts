@@ -1,0 +1,11 @@
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+import { AuthService } from '../services/auth.service';
+
+/** Só deixa passar com token no prazo (ou renovável); senão manda para o login. */
+export const authGuard: CanActivateFn = async () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  if (auth.sessaoValida() || (await auth.renovar())) return true;
+  return router.createUrlTree(['/auth']);
+};

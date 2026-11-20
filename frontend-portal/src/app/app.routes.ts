@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { authGuard } from './core/guards/auth.guard';
 
 export const routes: Routes = [
   {
@@ -23,6 +24,7 @@ export const routes: Routes = [
   },
   {
     path: 'agendamentos',
+    canActivate: [authGuard],
     loadComponent: () =>
       import('./features/agendamentos/agendamentos.component').then(
         (m) => m.AgendamentosComponent

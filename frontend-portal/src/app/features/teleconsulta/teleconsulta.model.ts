@@ -52,3 +52,28 @@ export function blocosDoTermo(texto: string): { itens: string[]; paragrafos: str
     itens: linhas.filter((l) => /^\d+\./.test(l)).map((l) => l.replace(/^\d+\.\s*/, '')),
   };
 }
+
+/** Só `https` e só em host autorizado (comparação exata de host[:porta]) entram no quadro de vídeo. */
+export function salaConfiavel(url: string | null | undefined, hosts: string[]): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && hosts.some((h) => h.toLowerCase() === u.host.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export interface ClasseDeErro {
+  tipo: 'rede' | 'invalido' | 'recusado';
+  /** Vale tentar de novo sozinho: o problema é de conexão, não do pedido. */
+  repetir: boolean;
+}
+
+/** Separa falha de conexão/servidor (repete) de link inválido (404) e de recusa do pedido (outros 4xx). */
+export function mensagemDeErro(e: unknown): ClasseDeErro {
+  const status = (e as { status?: number } | null)?.status ?? 0;
+  if (status === 404) return { tipo: 'invalido', repetir: false };
+  if (status >= 400 && status < 500) return { tipo: 'recusado', repetir: false };
+  return { tipo: 'rede', repetir: true };
+}

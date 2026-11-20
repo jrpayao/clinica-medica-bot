@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { ApiService } from './api.service';
-import { environment } from '../../environments/environment';
+import { config, wsBaseUrl } from '../config/app-config';
 import { firstValueFrom } from 'rxjs';
 
 
@@ -34,12 +34,25 @@ export interface WsMensagem {
   confirmacao?: { mensagem?: string };
   teleconsulta_link?: string | null;
   sessao_expirada?: boolean;
+  /** Recusa por limite (mensagens/hora, tamanho, sessão ocupada) */
+  limitado?: boolean;
+}
+
+const MAX_TENTATIVAS = 5;
+
+/** 1s, 2s, 4s, 8s, 15s (teto): reconexão automática com espera crescente. */
+export function atrasoReconexaoMs(tentativa: number): number {
+  return Math.min(1000 * 2 ** tentativa, 15_000);
 }
 
 @Injectable({ providedIn: 'root' })
 export class ChatService {
   private readonly api = inject(ApiService);
   private ws: WebSocket | null = null;
+  private tokenWs: string | null = null;
+  private tentativas = 0;
+  private temporizador: ReturnType<typeof setTimeout> | null = null;
+  private encerrando = false;
 
   // Sinais base
   readonly mensagens = signal<Mensagem[]>([]);
@@ -47,6 +60,12 @@ export class ChatService {
   readonly conectado = signal(false);
   readonly confirmando = signal(false);
   readonly sessionToken = signal<string | null>(null);
+  /** Tentando reabrir a conexão sozinho (mesma sessão) */
+  readonly reconectando = signal(false);
+  /** Esgotou as tentativas automáticas: só o botão "Reconectar" retoma */
+  readonly conexaoPerdida = signal(false);
+  /** O servidor encerrou a sessão: só uma nova conversa resolve */
+  readonly sessaoExpirada = signal(false);
 
   // Sinais do fluxo guiado (T85)
   readonly emergencia = signal(false);
@@ -57,14 +76,11 @@ export class ChatService {
   /** Link da sala quando o agendamento confirmado foi online */
   readonly teleconsultaLink = signal<string | null>(null);
 
-  // Injetável em testes para interceptar o envio
-  _enviarFn: ((msg: string) => void) | null = null;
-
   async criarSessao(): Promise<string> {
     const res = await firstValueFrom(
       this.api.post<{ session_token: string }>('/chat/sessao', {
         canal: 'PORTAL',
-        estabelecimento_id: environment.estabelecimentoId,
+        estabelecimento_id: config.estabelecimentoId,
       })
     );
     this.sessionToken.set(res.session_token);
@@ -72,13 +88,74 @@ export class ChatService {
   }
 
   conectar(token: string): void {
-    const url = `${environment.wsUrl}/${token}`;
-    this.ws = new WebSocket(url);
+    this._cancelarReconexao();
+    this.tentativas = 0;
+    this.conexaoPerdida.set(false);
+    this.sessaoExpirada.set(false);
+    this.tokenWs = token;
+    this._abrir();
+  }
 
-    this.ws.onopen = () => this.conectado.set(true);
-    this.ws.onmessage = (event) => this._processarMensagemWs(JSON.parse(event.data));
-    this.ws.onclose = () => this.conectado.set(false);
-    this.ws.onerror = () => this.conectado.set(false);
+  /** Nova tentativa a pedido do paciente, na mesma sessão (o histórico fica no servidor). */
+  reconectarManual(): void {
+    if (!this.tokenWs || this.sessaoExpirada()) return;
+    this._cancelarReconexao();
+    this.tentativas = 0;
+    this.conexaoPerdida.set(false);
+    this._abrir();
+  }
+
+  private _abrir(): void {
+    const ws = new WebSocket(`${wsBaseUrl()}/${this.tokenWs}`);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.tentativas = 0;
+      this.reconectando.set(false);
+      this.conexaoPerdida.set(false);
+      this.conectado.set(true);
+    };
+    ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
+      try {
+        this._processarMensagemWs(JSON.parse(event.data));
+      } catch {
+        this.digitando.set(false);
+      }
+    };
+    ws.onclose = () => this._aoFechar(ws);
+    ws.onerror = () => {
+      // o navegador dispara onclose logo em seguida; ali se decide se reconecta
+      if (this.ws === ws) this.conectado.set(false);
+    };
+  }
+
+  private _aoFechar(ws: WebSocket): void {
+    if (this.ws !== ws) return; // conexão antiga, já substituída ou encerrada
+    this.ws = null;
+    this.conectado.set(false);
+    this.digitando.set(false);
+    this.confirmando.set(false);
+    if (this.encerrando || this.sessaoExpirada()) return;
+
+    if (this.tentativas >= MAX_TENTATIVAS) {
+      this.reconectando.set(false);
+      this.conexaoPerdida.set(true);
+      return;
+    }
+    this.reconectando.set(true);
+    this.temporizador = setTimeout(() => {
+      this.temporizador = null;
+      this.tentativas++;
+      this._abrir();
+    }, atrasoReconexaoMs(this.tentativas));
+  }
+
+  private _cancelarReconexao(): void {
+    if (this.temporizador) clearTimeout(this.temporizador);
+    this.temporizador = null;
+    this.reconectando.set(false);
   }
 
   _processarMensagemWs(data: WsMensagem): void {
@@ -123,15 +200,12 @@ export class ChatService {
     }
 
     if (data.sessao_expirada) {
+      this.sessaoExpirada.set(true);
       this.conectado.set(false);
     }
   }
 
   enviar(mensagem: string): void {
-    if (this._enviarFn) {
-      this._enviarFn(mensagem);
-      return;
-    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
     this.mensagens.update((msgs) => [
@@ -155,8 +229,20 @@ export class ChatService {
   }
 
   desconectar(): void {
-    this.ws?.close();
+    this.encerrando = true;
+    this._cancelarReconexao();
+    const ws = this.ws;
     this.ws = null;
+    ws?.close();
+    this.encerrando = false;
+    this.tokenWs = null;
+    this.tentativas = 0;
+    this.conexaoPerdida.set(false);
+    this.sessaoExpirada.set(false);
+    this.digitando.set(false);
+    this.confirmando.set(false);
+    this.slotsSugeridos.set([]);
+    this.teleconsultaLink.set(null);
     this.conectado.set(false);
     this.mensagens.set([]);
     this.sessionToken.set(null);
@@ -165,24 +251,4 @@ export class ChatService {
     this.convenios.set([]);
     this.estado.set('START');
   }
-}
-
-/** Factory para testes unitários sem injection context. */
-export function createTestService(): ChatService & { _enviarFn: ((msg: string) => void) | null } {
-  const svc = Object.create(ChatService.prototype) as ChatService & {
-    _enviarFn: ((msg: string) => void) | null;
-  };
-  // Inicializar sinais manualmente
-  (svc as any).mensagens = signal<Mensagem[]>([]);
-  (svc as any).digitando = signal(false);
-  (svc as any).conectado = signal(false);
-  (svc as any).confirmando = signal(false);
-  (svc as any).sessionToken = signal<string | null>(null);
-  (svc as any).emergencia = signal(false);
-  (svc as any).quickReplies = signal<string[]>([]);
-  (svc as any).convenios = signal<Convenio[]>([]);
-  (svc as any).estado = signal<string>('START');
-  (svc as any).slotsSugeridos = signal<SlotSugerido[]>([]);
-  svc._enviarFn = null;
-  return svc;
 }

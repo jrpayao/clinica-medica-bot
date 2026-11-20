@@ -33,6 +33,9 @@
           <input type="checkbox" [checked]="aceito()" (change)="aceito.set($any($event.target).checked)" />
           <span>Li e concordo em ser atendido(a) por teleconsulta.</span>
         </label>
+        @if (erroAceite()) {
+          <p class="aviso" role="alert">{{ erroAceite() }}</p>
+        }
         <button class="botao" type="button" [disabled]="!aceito() || enviando()" (click)="aceitar()">
           {{ enviando() ? 'Entrando…' : 'Aceitar e entrar' }}
         </button>
@@ -67,8 +70,13 @@
           allow="camera; microphone; fullscreen; display-capture; autoplay"></iframe>
         <p class="nota">
           Se o vídeo não abrir aqui,
-          <a [href]="d.sala_url" target="_blank" rel="noopener">abra a chamada em outra aba</a>.
+          <a [href]="salaLink()" target="_blank" rel="noopener">abra a chamada em outra aba</a>.
         </p>
+      } @else if (salaBloqueada()) {
+        <section class="cartao cartao--centro" role="alert">
+          <h3>Não foi possível abrir a sala</h3>
+          <p>O endereço da chamada não é reconhecido. Fale com a {{ d.unidade_nome }}@if (d.unidade_telefone) { pelo telefone {{ d.unidade_telefone }}}.</p>
+        </section>
       }
     }
 
@@ -102,5 +110,5 @@
     </section>
   }
 
-  <p class="emergencia">Em caso de emergência, ligue para o SAMU: <strong>192</strong>.</p>
+  <p class="emergencia">Em caso de emergência, ligue para o SAMU: <strong><a href="tel:192">192</a></strong>.</p>
 }

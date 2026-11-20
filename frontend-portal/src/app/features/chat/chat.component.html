@@ -2,18 +2,19 @@
 
   <!-- Erro de sessão -->
   @if (erroSessao()) {
-    <div class="erro-sessao">
-      <span>⚠️</span> {{ erroSessao() }}
+    <div class="erro-sessao" role="alert">
+      <span aria-hidden="true">⚠️</span> {{ erroSessao() }}
+      <button type="button" class="btn-reconectar" (click)="iniciar()">Tentar de novo</button>
     </div>
   }
 
   <!-- Banner de emergência -->
   @if (chat.emergencia()) {
     <div class="banner-emergencia" role="alert">
-      <span class="banner-icone">🚨</span>
+      <span class="banner-icone" aria-hidden="true">🚨</span>
       <span class="banner-texto">
         EMERGÊNCIA DETECTADA — Ligue imediatamente para o
-        <strong>SAMU 192</strong>
+        <strong><a class="link-samu" href="tel:192">SAMU 192</a></strong>
       </span>
     </div>
   }
@@ -25,9 +26,24 @@
     </span>
   </div>
 
-  <div class="chat-messages" #messagesContainer>
+  <!-- Conexão: sempre visível quando cai, com saída em todos os casos -->
+  @if (chat.sessionToken() && !chat.conectado()) {
+    <div class="aviso-conexao" role="status">
+      @if (chat.sessaoExpirada()) {
+        <span>Esta conversa terminou.</span>
+        <button type="button" class="btn-reconectar" (click)="novaConversa()">Iniciar nova conversa</button>
+      } @else if (chat.reconectando()) {
+        <span>Conexão perdida. Tentando reconectar…</span>
+      } @else {
+        <span>Sem conexão com o chat.</span>
+        <button type="button" class="btn-reconectar" (click)="reconectar()">Reconectar</button>
+      }
+    </div>
+  }
 
-    @for (msg of chat.mensagens(); track msg.timestamp) {
+  <div class="chat-messages" #messagesContainer role="log" aria-live="polite" aria-label="Conversa com o MedBot">
+
+    @for (msg of chat.mensagens(); track $index) {
       <div class="message" [class.user]="msg.role === 'user'" [class.assistant]="msg.role === 'assistant'">
         @if (msg.role === 'assistant') {
           <div class="message-content" [innerHTML]="formatarMensagem(msg.content)"></div>
@@ -42,11 +58,11 @@
     @if (chat.convenios().length > 0 && !chat.emergencia()) {
       <div class="chips-group" aria-label="Selecione seu convênio">
         @for (conv of chat.convenios(); track conv.id) {
-          <button class="chip chip-convenio" (click)="selecionarConvenio(conv)">
+          <button type="button" class="chip chip-convenio" (click)="selecionarConvenio(conv)">
             {{ conv.nome }}
           </button>
         }
-        <button class="chip chip-particular" (click)="chat.enviarQuickReply('Não, sou particular')">
+        <button type="button" class="chip chip-particular" (click)="chat.enviarQuickReply('Não, sou particular')">
           Particular
         </button>
       </div>
@@ -56,7 +72,7 @@
     @if (chat.quickReplies().length > 0 && !chat.emergencia()) {
       <div class="chips-group" aria-label="Respostas rápidas">
         @for (reply of chat.quickReplies(); track reply) {
-          <button class="chip chip-reply" (click)="chat.enviarQuickReply(reply)">
+          <button type="button" class="chip chip-reply" (click)="chat.enviarQuickReply(reply)">
             {{ reply }}
           </button>
         }
@@ -68,10 +84,11 @@
       <div class="slots-sugeridos">
         <p class="slots-titulo">Horários disponíveis:</p>
         @if (!chat.conectado()) {
-          <p class="slots-aviso">⚠️ Conexão perdida. <button class="btn-reconectar" (click)="reconectar()">Reconectar</button></p>
+          <p class="slots-aviso">Sem conexão: os horários voltam a poder ser escolhidos quando a conexão voltar.</p>
         }
         @for (slot of chat.slotsSugeridos(); track slot.id) {
           <button
+            type="button"
             class="slot-card"
             [disabled]="chat.confirmando() || !chat.conectado()"
             (click)="chat.confirmarSlot(slot.id)"
@@ -96,9 +113,10 @@
     @if (chat.digitando() || chat.confirmando()) {
       <div class="message assistant typing">
         <div class="message-content">
-          <span class="dot"></span>
-          <span class="dot"></span>
-          <span class="dot"></span>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="sr-only">O MedBot está digitando…</span>
         </div>
       </div>
     }
@@ -106,9 +124,13 @@
   </div>
 
   <form class="chat-input" (ngSubmit)="enviar()">
+    <label class="sr-only" for="mensagem">Sua mensagem</label>
     <input
+      id="mensagem"
       type="text"
       name="mensagem"
+      autocomplete="off"
+      [attr.maxlength]="maxCaracteres"
       placeholder="Digite sua mensagem..."
       [ngModel]="inputMensagem()"
       (ngModelChange)="inputMensagem.set($event)"

@@ -6,10 +6,13 @@ import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { ApiService } from '../../core/services/api.service';
-import { environment } from '../../environments/environment';
+import { config } from '../../core/config/app-config';
 import {
-  ROTULO_DOCUMENTO, TeleconsultaPaciente, blocosDoTermo, deveAcompanhar, intervaloMs,
+  ROTULO_DOCUMENTO, TeleconsultaPaciente, blocosDoTermo, deveAcompanhar, intervaloMs, mensagemDeErro, salaConfiavel,
 } from './teleconsulta.model';
+
+const TENTATIVAS_ACEITE = 3;
+const ESPERA_ACEITE_MS = 2_000;
 
 /** Teleconsulta do paciente: aceite do termo, sala de espera, chamada de vídeo e documentos. */
 @Component({
@@ -32,6 +35,11 @@ export class TeleconsultaComponent implements OnInit {
   readonly semConexao = signal(false);
   readonly aceito = signal(false);
   readonly enviando = signal(false);
+  /** Mensagem quando o aceite do termo não passou (recusa do servidor ou rede esgotada) */
+  readonly erroAceite = signal('');
+  /** A sala informada pelo servidor não está num host autorizado: não é exibida */
+  readonly salaBloqueada = signal(false);
+  readonly salaLink = signal<string | null>(null);
 
   // A sala só é montada uma vez: recriar o quadro a cada consulta derrubaria a chamada
   readonly salaUrl = signal<SafeResourceUrl | null>(null);
@@ -51,16 +59,36 @@ export class TeleconsultaComponent implements OnInit {
   }
 
   urlDoDocumento(id: number): string {
-    return `${environment.apiUrl}${this.base}/documentos/${id}.pdf`;
+    return `${config.apiUrl}${this.base}/documentos/${id}.pdf`;
   }
 
   async aceitar(): Promise<void> {
     if (!this.aceito() || this.enviando()) return;
     this.enviando.set(true);
+    this.erroAceite.set('');
     try {
-      this.aplicar(await firstValueFrom(this.api.post<TeleconsultaPaciente>(`${this.base}/consentimento`, {})));
-    } catch {
-      this.semConexao.set(true);
+      for (let tentativa = 1; ; tentativa++) {
+        try {
+          this.aplicar(await firstValueFrom(this.api.post<TeleconsultaPaciente>(`${this.base}/consentimento`, {})));
+          this.semConexao.set(false);
+          return;
+        } catch (e: unknown) {
+          const erro = mensagemDeErro(e);
+          if (erro.tipo === 'invalido') {
+            this.linkInvalido.set(true);
+            return;
+          }
+          if (!erro.repetir) {
+            this.erroAceite.set('Não foi possível registrar o aceite agora. Atualize a página ou fale com a clínica.');
+            return;
+          }
+          if (tentativa >= TENTATIVAS_ACEITE) {
+            this.erroAceite.set('Sem conexão com o servidor. Confira sua internet e toque em "Aceitar e entrar" de novo.');
+            return;
+          }
+          await new Promise((r) => setTimeout(r, ESPERA_ACEITE_MS * tentativa));
+        }
+      }
     } finally {
       this.enviando.set(false);
     }
@@ -78,11 +106,13 @@ export class TeleconsultaComponent implements OnInit {
       // quem volta à página com o termo já aceito entra na sala de espera na hora
       if (primeira && deveAcompanhar(resposta.situacao)) this.agendar(0);
     } catch (e: unknown) {
-      const status = (e as { status?: number })?.status;
-      if (status === 404) this.linkInvalido.set(true);
-      else {
+      const erro = mensagemDeErro(e);
+      if (erro.tipo === 'invalido') this.linkInvalido.set(true);
+      else if (erro.repetir) {
         this.semConexao.set(true);
         this.agendar(10_000);
+      } else {
+        this.erroAceite.set('O servidor recusou o pedido. Atualize a página ou fale com a clínica.');
       }
     } finally {
       this.carregando.set(false);
@@ -93,7 +123,11 @@ export class TeleconsultaComponent implements OnInit {
     this.dados.set(resposta);
     if (resposta.sala_url !== this.salaAtual) {
       this.salaAtual = resposta.sala_url;
-      this.salaUrl.set(resposta.sala_url ? this.sanitizer.bypassSecurityTrustResourceUrl(resposta.sala_url) : null);
+      // Só host autorizado vira src do quadro: o bypass abaixo não pode valer para qualquer URL
+      const confiavel = salaConfiavel(resposta.sala_url, config.jitsiHosts);
+      this.salaBloqueada.set(!!resposta.sala_url && !confiavel);
+      this.salaLink.set(confiavel ? resposta.sala_url : null);
+      this.salaUrl.set(confiavel ? this.sanitizer.bypassSecurityTrustResourceUrl(resposta.sala_url!) : null);
     }
     if (deveAcompanhar(resposta.situacao)) this.agendar(intervaloMs(resposta.situacao));
   }
