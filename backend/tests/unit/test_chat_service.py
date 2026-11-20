@@ -3,6 +3,7 @@
 import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+from tests.fabrica import com_pipeline
 
 from app.services.ia.chat_service import ChatService, CHAT_SESSION_TTL
 
@@ -16,7 +17,7 @@ def mock_db():
 
 @pytest.fixture
 def mock_redis():
-    redis = AsyncMock()
+    redis = com_pipeline(AsyncMock())
     redis.get = AsyncMock(return_value=None)
     redis.set = AsyncMock(return_value=True)
     redis.delete = AsyncMock(return_value=1)

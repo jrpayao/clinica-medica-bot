@@ -15,6 +15,7 @@ Cobre:
 
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
+from tests.fabrica import com_pipeline
 
 import pytest
 
@@ -24,7 +25,7 @@ from app.services.ia.state_machine import ChatEstado
 
 def _make_service():
     db = AsyncMock()
-    redis = AsyncMock()
+    redis = com_pipeline(AsyncMock())
     redis.set = AsyncMock()
     redis.delete = AsyncMock()
     return ChatService(db=db, redis=redis)

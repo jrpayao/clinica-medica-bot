@@ -2,6 +2,7 @@
 
 import json
 from unittest.mock import AsyncMock, patch
+from tests.fabrica import com_pipeline
 
 import pytest
 
@@ -161,7 +162,7 @@ async def test_bloqueio_informa_contato_da_unidade(service, mock_redis):
 
 @pytest.fixture
 def mock_redis():
-    redis = AsyncMock()
+    redis = com_pipeline(AsyncMock())
     redis.get = AsyncMock(return_value=None)
     redis.set = AsyncMock(return_value=True)
     redis.delete = AsyncMock(return_value=1)

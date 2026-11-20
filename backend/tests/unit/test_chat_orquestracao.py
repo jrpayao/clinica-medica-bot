@@ -10,6 +10,7 @@ Verifica que chat_service conecta corretamente:
 
 import json
 import pytest
+from tests.fabrica import com_pipeline
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.services.ia.chat_service import ChatService, CHAT_SESSION_TTL
@@ -27,7 +28,7 @@ def mock_redis():
     redis.get = AsyncMock(return_value=None)
     redis.set = AsyncMock(return_value=True)
     redis.delete = AsyncMock(return_value=1)
-    return redis
+    return com_pipeline(redis)
 
 
 @pytest.fixture

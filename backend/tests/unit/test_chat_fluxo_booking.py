@@ -14,6 +14,7 @@ Cobre (TDAD retroativo — código já implementado, testes escritos após):
 
 import json
 from unittest.mock import AsyncMock, MagicMock, patch, call
+from tests.fabrica import com_pipeline
 
 import pytest
 
@@ -28,7 +29,7 @@ from app.services.ia.prompts import obter_prompt_conversa, ESPECIALIDADES_WHITEL
 
 def _make_service():
     db = AsyncMock()
-    redis = AsyncMock()
+    redis = com_pipeline(AsyncMock())
     redis.set = AsyncMock()
     redis.delete = AsyncMock()
     return ChatService(db=db, redis=redis)

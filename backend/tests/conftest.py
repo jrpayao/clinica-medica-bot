@@ -68,7 +68,9 @@ def redis_client() -> AsyncMock:
     mock.get = AsyncMock(return_value=None)
     mock.set = AsyncMock(return_value=True)
     mock.delete = AsyncMock(return_value=1)
-    return mock
+    from tests.fabrica import com_pipeline
+
+    return com_pipeline(mock)
 
 
 @pytest.fixture(autouse=True)

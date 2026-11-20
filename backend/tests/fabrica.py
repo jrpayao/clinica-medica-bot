@@ -243,6 +243,18 @@ class _PipelineFalso:
         return [await op for op in self._fila]
 
 
+def com_pipeline(redis):
+    """Dá a um Redis AsyncMock o pipeline síncrono (async context manager) que o código usa."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    pipe = MagicMock()
+    pipe.execute = AsyncMock(return_value=[1, 1])
+    pipe.__aenter__ = AsyncMock(return_value=pipe)
+    pipe.__aexit__ = AsyncMock(return_value=False)
+    redis.pipeline = MagicMock(return_value=pipe)
+    return redis
+
+
 class Caixa:
     """Coleta mensagens enviadas (WhatsApp ou e-mail) no lugar do provedor real."""
 

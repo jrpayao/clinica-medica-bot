@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 
 from app.main import app
+from tests.fabrica import com_pipeline
 
 
 @pytest.fixture
@@ -16,7 +17,7 @@ def mock_redis():
     redis.get = AsyncMock(return_value=None)
     redis.set = AsyncMock(return_value=True)
     redis.delete = AsyncMock(return_value=1)
-    return redis
+    return com_pipeline(redis)
 
 
 # ============================================================
@@ -87,7 +88,7 @@ def test_websocket_sessao_expirada(mock_redis):
 
 def test_websocket_criar_sessao():
     """RF: POST /v1/chat/sessao cria nova sessao e retorna token."""
-    mock_redis = AsyncMock()
+    mock_redis = com_pipeline(AsyncMock())
     mock_redis.set = AsyncMock(return_value=True)
 
     # /sessao é público (paciente anônimo): a licença é validada pelo
