@@ -87,6 +87,8 @@ def instalar(app: FastAPI) -> None:
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics(request: Request) -> Response:
+        if not settings.metrics_token and not settings.debug:
+            return Response(status_code=404)  # sem token, so aberto em desenvolvimento
         if settings.metrics_token and request.headers.get("authorization") != f"Bearer {settings.metrics_token}":
             return Response(status_code=401)
         return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)

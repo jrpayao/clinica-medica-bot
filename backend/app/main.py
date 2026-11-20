@@ -4,11 +4,12 @@ from contextlib import asynccontextmanager
 import httpx
 import structlog
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core import erros, metricas
-from app.core.config import settings
+from app.core.config import settings, validar_configuracao
 from app.core.logging import setup_logging
 from app.services.whatsapp.factory import get_whatsapp_provider
 
@@ -77,6 +78,7 @@ async def validar_modelos_ollama() -> dict[str, object]:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Startup e shutdown do app — NUNCA usar @app.on_event (deprecated)."""
     setup_logging(debug=settings.debug)
+    validar_configuracao(settings)
     log.info("medbot_api_starting", debug=settings.debug)
     get_whatsapp_provider()  # WHATSAPP_PROVIDER inválido derruba o startup
     await validar_modelos_ollama()
@@ -121,3 +123,38 @@ metricas.instalar(app)
 @app.get("/health", tags=["Health"])
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/health/ready", tags=["Health"])
+async def health_ready() -> JSONResponse:
+    """Prontidao: banco e Redis precisam responder (503 se nao); Qdrant e so informativo."""
+    from sqlalchemy import text
+
+    from app.core.database import AsyncSessionLocal
+    from app.core.redis import get_redis_client
+
+    componentes: dict[str, str] = {}
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(text("SELECT 1"))
+        componentes["database"] = "ok"
+    except Exception as e:
+        log.warning("health_database_falhou", erro=type(e).__name__)
+        componentes["database"] = "falha"
+    try:
+        await get_redis_client().ping()
+        componentes["redis"] = "ok"
+    except Exception as e:
+        log.warning("health_redis_falhou", erro=type(e).__name__)
+        componentes["redis"] = "falha"
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as http:
+            r = await http.get(f"{settings.qdrant_url}/readyz")
+        componentes["qdrant"] = "ok" if r.status_code == 200 else "falha"
+    except Exception:
+        componentes["qdrant"] = "falha"
+    pronto = componentes["database"] == "ok" and componentes["redis"] == "ok"
+    return JSONResponse(
+        {"status": "ok" if pronto else "indisponivel", "componentes": componentes},
+        status_code=200 if pronto else 503,
+    )

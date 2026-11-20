@@ -18,7 +18,8 @@ def _valor(nome: str, **rotulos) -> float:
 
 # ── Endpoint /metrics ───────────────────────────────────────────────────────
 
-async def test_metrics_expoe_requisicoes_e_metricas_do_medbot(async_client):
+async def test_metrics_expoe_requisicoes_e_metricas_do_medbot(async_client, monkeypatch):
+    monkeypatch.setattr(metricas.settings, "debug", True)
     await async_client.get("/health")
 
     resposta = await async_client.get("/metrics")
@@ -128,3 +129,10 @@ def test_fila_do_celery_sem_redis_devolve_menos_um():
     redis.llen.side_effect = ConnectionError("caiu")
     with patch.object(metricas, "_redis_sincrono", return_value=redis):
         assert metricas.tamanho_da_fila_celery() == -1
+
+
+async def test_metrics_sem_token_fora_do_debug_fica_fechado(async_client, monkeypatch):
+    monkeypatch.setattr(metricas.settings, "metrics_token", "")
+    monkeypatch.setattr(metricas.settings, "debug", False)
+
+    assert (await async_client.get("/metrics")).status_code == 404

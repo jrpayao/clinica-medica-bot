@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://localhost:6333"
 
     # Security / JWT
-    secret_key: str = "change-me-in-production"
+    secret_key: str = "change-me-in-production"  # = SECRET_KEY_PADRAO
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
@@ -98,6 +98,17 @@ class Settings(BaseSettings):
     # Email / SendGrid
     sendgrid_api_key: str = ""
     sendgrid_from_email: str = ""
+
+
+SECRET_KEY_PADRAO = "change-me-in-production"
+
+
+def validar_configuracao(cfg: "Settings") -> None:
+    """Recusa subir fora do modo debug com a chave JWT de exemplo ou curta demais."""
+    if cfg.debug:
+        return
+    if cfg.secret_key == SECRET_KEY_PADRAO or len(cfg.secret_key) < 32:
+        raise RuntimeError("SECRET_KEY insegura: defina uma chave aleatoria com 32+ caracteres (ou use DEBUG=true em dev)")
 
 
 settings = Settings()
