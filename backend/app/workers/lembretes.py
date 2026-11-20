@@ -131,8 +131,8 @@ async def processar_lembretes(
         if not await _definir_marcador(db, atendimento, tipo, agora_utc):
             continue
         await db.commit()
-        instancia = await instancia_da_unidade(db, atendimento.estabelecimento_id)
         try:
+            instancia = await instancia_da_unidade(db, atendimento.estabelecimento_id)
             if await enviar(atendimento, tipo=tipo, instancia=instancia):
                 enviados += 1
                 continue

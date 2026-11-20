@@ -415,3 +415,18 @@ async def test_reagendar_no_limite_da_quota_continua_funcionando(db_session, mon
 
     assert "Remarcação confirmada" in texto
     assert reoferta.status == ReagendamentoStatus.ACEITA
+
+
+async def test_falha_ao_resolver_a_instancia_nao_derruba_o_lote_nem_deixa_marcador(db_session):
+    agora = datetime(2026, 6, 9, 13, 0, tzinfo=UTC)
+    _, _, _, _, _, atend = await _cenario(db_session, date(2026, 6, 10), time(9, 0))
+    envios = Envios()
+
+    with patch.object(lembretes, "instancia_da_unidade", AsyncMock(side_effect=RuntimeError("falha"))):
+        resultado = await nas_unidades_do_teste(
+            lembretes.processar_lembretes, db_session, "D-1", agora_utc=agora, enviar=envios
+        )
+
+    assert resultado == {"enviados": 0}
+    await db_session.refresh(atend)
+    assert atend.lembrete_d1_enviado_em is None
