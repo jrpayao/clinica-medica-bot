@@ -1486,7 +1486,11 @@ class ChatService:
                     ).limit(1)
                 )
                 carteirinha = result.scalar_one_or_none()
-                if not carteirinha:
+                if not carteirinha and cadastro_existente:
+                    # O chat anônimo não cria nem altera carteirinha de paciente cadastrado: a
+                    # recepção confere. Só reaproveita (sem escrever) uma carteirinha já registrada.
+                    carteirinha = None
+                elif not carteirinha:
                     result = await self.db.execute(
                         select(ClienteConvenio.id).where(
                             ClienteConvenio.cliente_id == cliente.id,
@@ -1504,7 +1508,7 @@ class ChatService:
                     self.db.add(carteirinha)
                     await self.db.flush()
                     await self.db.refresh(carteirinha)
-                cliente_convenio_id = carteirinha.id
+                cliente_convenio_id = carteirinha.id if carteirinha else None
 
             online = dados_coletados.get("modalidade") == "ONLINE"
 
@@ -1555,6 +1559,10 @@ class ChatService:
                     break
 
             teleconsulta_link = await self._link_da_teleconsulta(atendimento) if online else None
+            if cadastro_existente:
+                # Quem digitou o CPF pode não ser o titular: o link vai só ao contato cadastrado
+                # (WhatsApp/e-mail enviados acima), nunca na resposta do chat.
+                teleconsulta_link = None
             protocolo = f"PROTO-{atendimento.id:06d}"
             resposta = (
                 f"✅ **Agendamento confirmado!**\n\n"
@@ -1569,6 +1577,11 @@ class ChatService:
                     "O atendimento será **online**. No horário, entre na sala por este link: "
                     f"{teleconsulta_link}\nA sala de espera abre 30 minutos antes.\n\n"
                     if teleconsulta_link
+                    else ""
+                )
+                + (
+                    "O atendimento será **online**: o link da sala foi enviado ao contato do seu cadastro.\n\n"
+                    if online and cadastro_existente
                     else ""
                 )
                 +

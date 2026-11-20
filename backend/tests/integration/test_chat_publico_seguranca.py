@@ -241,3 +241,119 @@ async def test_especialidade_ignora_acento_e_aceita_parcial_unica_mas_nao_ambigu
     assert await servico._especialidade_id(est.id, "Pediátrica") == pediatrica.id  # parcial unica
     assert await servico._especialidade_id(est.id, "Ortopedia") is None  # ambigua: nao chuta
     assert await servico._especialidade_id(est.id, "100%") is None  # curinga do LIKE nao vale
+
+
+# ── T168: link da sala e carteirinha de paciente cadastrado ─────────────────
+
+async def test_teleconsulta_de_paciente_cadastrado_nao_devolve_o_link_no_chat(db_session):
+    from unittest.mock import AsyncMock
+
+    from app.models.teleconsulta import Teleconsulta
+    from app.services.ia.chat_service import RESPOSTA_ONLINE
+    from app.services.whatsapp.evolution import EvolutionProvider
+
+    est, _, _, slot = await _unidade(db_session)
+    slot.aceita_online = True
+    await db_session.flush()
+    vitima = await criar_cliente(db_session, est, nome="Beatriz Vitima", telefone="11911112222")
+
+    with patch.object(EvolutionProvider, "enviar_mensagem", AsyncMock(return_value=True)) as whatsapp:
+        _, respostas = await _conversar(
+            db_session, RedisFalso(), est,
+            ["oi", "Invasor", "particular", "Estou com dor de cabeça há três dias", f"confirmar:{slot.id}",
+             RESPOSTA_ONLINE, vitima.cpf, "(11) 98888-7777", "invasor@x.com", "Sim"],
+        )
+
+    final = respostas[-1]
+    atendimento = (await db_session.execute(select(Atendimento).where(Atendimento.slot_id == slot.id))).scalar_one()
+    sala = (await db_session.execute(select(Teleconsulta).where(Teleconsulta.atendimento_id == atendimento.id))).scalar_one()
+    assert final["teleconsulta_link"] is None
+    assert sala.token_paciente not in final["resposta"]
+    assert "contato do seu cadastro" in final["resposta"]
+    # o link vai só ao telefone registrado
+    assert whatsapp.await_args.args[0].endswith("11911112222")
+    assert sala.token_paciente in whatsapp.await_args.args[1]
+
+
+async def test_teleconsulta_de_paciente_novo_continua_devolvendo_o_link(db_session):
+    from unittest.mock import AsyncMock
+
+    from app.services.ia.chat_service import RESPOSTA_ONLINE
+    from app.services.whatsapp.evolution import EvolutionProvider
+
+    est, _, _, slot = await _unidade(db_session)
+    slot.aceita_online = True
+    await db_session.flush()
+
+    with patch.object(EvolutionProvider, "enviar_mensagem", AsyncMock(return_value=True)):
+        _, respostas = await _conversar(
+            db_session, RedisFalso(), est,
+            ["oi", "Maria", "particular", "Estou com dor de cabeça há três dias", f"confirmar:{slot.id}",
+             RESPOSTA_ONLINE, cpf_valido(), "(11) 98888-7777", "maria@x.com", "Sim"],
+        )
+
+    assert respostas[-1]["teleconsulta_link"]
+
+
+async def _agendar_com_convenio(db_session, est, slot, cpf, numero):
+    return await _conversar(
+        db_session, RedisFalso(), est,
+        ["oi", "Invasor", "Unimed", "Estou com dor de cabeça há três dias", f"confirmar:{slot.id}",
+         cpf, numero, "(11) 98888-7777", "invasor@x.com", "Sim"],
+    )
+
+
+async def test_visitante_nao_cria_carteirinha_em_paciente_cadastrado(db_session):
+    from app.models.cliente_convenio import ClienteConvenio
+    from tests.fabrica import criar_convenio
+
+    est, _, _, slot = await _unidade(db_session)
+    convenio = await criar_convenio(db_session, est, nome="Unimed")
+    vitima = await criar_cliente(db_session, est, nome="Beatriz Vitima")
+
+    _, respostas = await _agendar_com_convenio(db_session, est, slot, vitima.cpf, "99999999")
+
+    assert "PROTO-" in respostas[-1]["resposta"]
+    carteirinhas = (
+        await db_session.execute(select(ClienteConvenio).where(ClienteConvenio.cliente_id == vitima.id))
+    ).scalars().all()
+    assert carteirinhas == []
+    atendimento = (await db_session.execute(select(Atendimento).where(Atendimento.slot_id == slot.id))).scalar_one()
+    assert atendimento.cliente_convenio_id is None
+    assert convenio.id  # convenio da unidade existe
+
+
+async def test_visitante_com_carteirinha_ja_cadastrada_reaproveita_sem_alterar(db_session):
+    from app.models.cliente_convenio import ClienteConvenio
+    from tests.fabrica import criar_convenio
+
+    est, _, _, slot = await _unidade(db_session)
+    convenio = await criar_convenio(db_session, est, nome="Unimed")
+    vitima = await criar_cliente(db_session, est, nome="Beatriz Vitima")
+    existente = ClienteConvenio(
+        cliente_id=vitima.id, convenio_id=convenio.id, numero_carteirinha="12345678", principal=True
+    )
+    db_session.add(existente)
+    await db_session.flush()
+
+    await _agendar_com_convenio(db_session, est, slot, vitima.cpf, "12345678")
+
+    atendimento = (await db_session.execute(select(Atendimento).where(Atendimento.slot_id == slot.id))).scalar_one()
+    assert atendimento.cliente_convenio_id == existente.id
+    total = (await db_session.execute(select(ClienteConvenio).where(ClienteConvenio.cliente_id == vitima.id))).scalars().all()
+    assert len(total) == 1
+
+
+async def test_paciente_novo_com_convenio_ganha_a_carteirinha(db_session):
+    from app.models.cliente_convenio import ClienteConvenio
+    from tests.fabrica import criar_convenio
+
+    est, _, _, slot = await _unidade(db_session)
+    await criar_convenio(db_session, est, nome="Unimed")
+    cpf = cpf_valido()
+
+    await _agendar_com_convenio(db_session, est, slot, cpf, "12345678")
+
+    novo = (await db_session.execute(select(Cliente).where(Cliente.cpf == cpf))).scalar_one()
+    carteirinhas = (await db_session.execute(select(ClienteConvenio).where(ClienteConvenio.cliente_id == novo.id))).scalars().all()
+    assert [c.numero_carteirinha for c in carteirinhas] == ["12345678"]
