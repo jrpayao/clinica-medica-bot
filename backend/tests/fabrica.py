@@ -2,7 +2,7 @@
 
 import itertools
 import uuid
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -140,7 +140,9 @@ async def criar_slot(
         n = next(_seq)
         hora = time(8 + (n // 2) % 10, 30 * (n % 2))
     inicio = hora
-    fim = time(inicio.hour + (inicio.minute + 30) // 60, (inicio.minute + 30) % 60)
+    # aritmetica de datetime: vale em qualquer hora; perto da meia-noite o fim fica em 23:59 (time nao passa do dia)
+    fim_dt = datetime.combine(date.min, inicio) + timedelta(minutes=30)
+    fim = time(23, 59) if fim_dt.date() != date.min else fim_dt.time()
     slot = Slot(
         profissional_id=prof.id,
         data=data or (date.today() + timedelta(days=dias)),
