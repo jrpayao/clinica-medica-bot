@@ -48,7 +48,7 @@ _PADROES_BRUTOS: list[tuple[str, str]] = [
     ("CLINICA", r"\b(?:infarto|ataque\s+cardiaco|parada\s+cardiaca|parou\s+de\s+respirar)\b"),
     # Respiratorio
     ("CLINICA", r"\bfalta\s+de\s+ar\b"),
-    ("CLINICA", r"\b(?:sem|faltando)\s+ar\b"),
+    ("CLINICA", r"\b(?:sem|faltando)\s+ar\b(?!\s+condicionado)"),
     ("CLINICA", r"\bnao\s+(?:estou\s+|to\s+|consigo\s+)?(?:conseguindo\s+)?respirar\b"),
     ("CLINICA", rf"\bdificuldade{_G}\s+(?:de|para|pra)\s+respirar\b"),
     ("CLINICA", r"\b(?:sufocando|sufocado|sufocada|asfixia\w*)\b"),
