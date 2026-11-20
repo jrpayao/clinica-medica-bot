@@ -6,6 +6,7 @@ docs/medbot_arquitetura.md:
   Mensagem → Emergencia? → Classificar → Rotear → LLM → Validar → Salvar Estado
 """
 
+import asyncio
 import json
 import re
 import uuid
@@ -17,9 +18,10 @@ from langchain_openai import ChatOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import metricas
+from app.core.config import settings
 from app.services.agenda_service import AgendaService, SlotIndisponivelError
 from app.services.cliente_service import inserir_ou_reler
-from app.services.ia import billing
+from app.services.ia import billing, limites_chat
 from app.services.ia.dados_paciente import localizar_por_nome, mascarar_cpf, normalizar_cpf
 from app.services.ia.resumo_triagem import gerar_resumo_triagem
 from app.services.ia.triagem import classificar_urgencia
@@ -595,6 +597,39 @@ class ChatService:
         mensagem: str,
         session_id_db: int | None = None,
     ) -> dict:
+        """Porta de entrada do chat publico: limites, lock da sessao e só então o fluxo.
+
+        Emergencia nunca e barrada por tamanho ou taxa: a orientacao (SAMU 192/CVV 188) vem antes.
+        """
+        mensagem = mensagem if isinstance(mensagem, str) else ""
+        emergencia = classificar_emergencia(mensagem) is not None
+        if not emergencia:
+            if len(mensagem) > settings.chat_mensagem_max_caracteres:
+                return self._recusa(limites_chat.MSG_MENSAGEM_LONGA)
+            if await limites_chat.mensagens_excedidas(self.redis, session_token):
+                log.warning("chat_limite_mensagens", token=session_token[:8] + "...")
+                return self._recusa(limites_chat.MSG_LIMITE_MENSAGENS)
+        else:
+            mensagem = mensagem[: settings.chat_mensagem_max_caracteres * 4]
+
+        lock = limites_chat.LockDaSessao(self.redis, session_token)
+        if not await lock.adquirir():
+            return self._recusa(limites_chat.MSG_SESSAO_OCUPADA)
+        try:
+            return await self._processar_mensagem(session_token, mensagem, session_id_db)
+        finally:
+            await lock.liberar()
+
+    @staticmethod
+    def _recusa(texto: str) -> dict:
+        return {"resposta": texto, "emergencia": False, "sessao_expirada": False, "limitado": True}
+
+    async def _processar_mensagem(
+        self,
+        session_token: str,
+        mensagem: str,
+        session_id_db: int | None = None,
+    ) -> dict:
         """Processa mensagem seguindo o fluxo arquitetural completo.
 
         Fluxo:
@@ -734,8 +769,21 @@ class ChatService:
         messages.append(HumanMessage(content=mensagem))
 
         llm = self._criar_llm(modelo, feature=feature)
-        async with metricas.medir_ia(feature):
-            resposta_ai = await llm.ainvoke(messages)
+        try:
+            async with metricas.medir_ia(feature):
+                resposta_ai = await asyncio.wait_for(
+                    llm.ainvoke(messages), timeout=settings.chat_llm_timeout_segundos
+                )
+        except asyncio.TimeoutError:
+            log.warning("chat_llm_timeout", feature=feature, token=session_token[:8] + "...")
+            return {
+                "resposta": limites_chat.MSG_LLM_TIMEOUT,
+                "estado": estado_atual,
+                "modelo_usado": modelo,
+                "emergencia": False,
+                "fallback": True,
+                "sessao_expirada": False,
+            }
 
         resposta_texto = resposta_ai.content
         token_usage = resposta_ai.response_metadata.get("token_usage", {})
@@ -888,14 +936,26 @@ class ChatService:
 
         from app.models.especialidade import Especialidade
 
-        result = await self.db.execute(
-            select(Especialidade).where(
-                Especialidade.nome.ilike(f"%{nome}%"),
-                Especialidade.estabelecimento_id == estabelecimento_id,
+        from app.services.ia.triagem import _normalizar
+
+        alvo = _normalizar(nome)
+        if not alvo:
+            return None
+        linhas = (
+            await self.db.execute(
+                select(Especialidade.id, Especialidade.nome).where(
+                    Especialidade.estabelecimento_id == estabelecimento_id
+                )
             )
-        )
-        esp = result.scalar_one_or_none()
-        return esp.id if esp else None
+        ).all()
+        candidatas = [(esp_id, _normalizar(esp_nome or "")) for esp_id, esp_nome in linhas]
+        # 1) igualdade sem acento/caixa ("Cardiologia" não vira "Cardiologia Pediátrica")
+        exatas = [esp_id for esp_id, norm in candidatas if norm == alvo]
+        if exatas:
+            return exatas[0]
+        # 2) trecho do nome, só quando for inequívoco; ambíguo é melhor que a especialidade errada
+        parciais = [esp_id for esp_id, norm in candidatas if alvo in norm]
+        return parciais[0] if len(parciais) == 1 else None
 
     async def _convidar_para_fila(self, session_token: str, session_data: dict, texto: str) -> dict:
         """Sem horário livre: troca a resposta pelo convite à lista de espera e muda o estado."""
@@ -996,6 +1056,7 @@ class ChatService:
 
         estabelecimento_id = session_data.get("estabelecimento_id")
         nome = dados.get("nome") or "Paciente"
+        cadastro_existente = False
         try:
             cliente = await self._cliente_por_cpf(dados["cpf"], estabelecimento_id)
             if cliente is None:
@@ -1014,7 +1075,8 @@ class ChatService:
                 )
                 cliente = await inserir_ou_reler(self.db, cliente)
             else:
-                cliente.telefone = dados.get("telefone") or cliente.telefone
+                # Paciente já cadastrado: o contato do cadastro prevalece; o chat anônimo não o altera
+                cadastro_existente = True
             await FilaEsperaService(self.db).entrar_sem_duplicar(
                 cliente.id,
                 estabelecimento_id,
@@ -1026,7 +1088,11 @@ class ChatService:
             resposta = (
                 f"Pronto, {nome.split()[0]}! Você está na lista de espera"
                 + (f" de {especialidade}" if especialidade else "")
-                + f". Assim que abrir um horário, avisamos no WhatsApp {dados.get('telefone')}."
+                + (
+                    ". Assim que abrir um horário, avisamos pelo contato do seu cadastro."
+                    if cadastro_existente
+                    else f". Assim que abrir um horário, avisamos no WhatsApp {dados.get('telefone')}."
+                )
             )
             log.info("fila_espera_entrada_via_chat", cliente_id=cliente.id, token=session_token[:8] + "...")
         except Exception as erro:
@@ -1212,11 +1278,8 @@ class ChatService:
                 else:
                     dados_coletados["contato_step"] = "telefone"
                     resposta = "Obrigado! Qual é o seu **telefone de contato**? (com DDD)"
-                if conhecido is not None and isinstance(conhecido.nome, str):
-                    resposta = (
-                        f"Encontrei o seu cadastro, {conhecido.nome.split()[0]}. Que bom ter você de volta! "
-                        + resposta.removeprefix("Obrigado! ")
-                    )
+                # Chat anônimo: nunca revelar nem confirmar nada do cadastro (nome, contato) a quem
+                # só digitou um CPF. A resposta é idêntica para paciente novo e já cadastrado.
 
         elif step == "carteirinha":
             numero = re.sub(r"[^0-9A-Za-z]", "", mensagem)
@@ -1357,6 +1420,7 @@ class ChatService:
             return {"resposta": resposta, "estado": ChatEstado.FINALIZADO, "emergencia": False, "sessao_expirada": False}
 
         teleconsulta_link: str | None = None
+        cadastro_existente = False
         try:
             from app.models.profissional import Profissional
             from app.models.slot import Slot
@@ -1404,11 +1468,9 @@ class ChatService:
                 cliente = await inserir_ou_reler(self.db, cliente)
                 await self.db.refresh(cliente)
             else:
-                # Completar contato que faltava no cadastro
-                if email and not cliente.email:
-                    cliente.email = email
-                if telefone and not cliente.telefone:
-                    cliente.telefone = telefone
+                # Paciente já cadastrado: o chat anônimo nunca altera nem completa o contato do
+                # cadastro (lembretes e links seguem para o contato registrado).
+                cadastro_existente = True
 
             # Carteirinha informada no chat: reaproveita a mesma ou cadastra
             cliente_convenio_id = None
@@ -1498,7 +1560,11 @@ class ChatService:
                 f"✅ **Agendamento confirmado!**\n\n"
                 f"📋 **Protocolo:** {protocolo}\n"
                 f"Sua consulta foi marcada para **{slot_desc}**.\n"
-                f"Você receberá um lembrete no telefone **{telefone}**.\n\n"
+                + (
+                    "Você receberá o lembrete pelo contato do seu cadastro.\n\n"
+                    if cadastro_existente
+                    else f"Você receberá um lembrete no telefone **{telefone}**.\n\n"
+                )
                 + (
                     "O atendimento será **online**. No horário, entre na sala por este link: "
                     f"{teleconsulta_link}\nA sala de espera abre 30 minutos antes.\n\n"

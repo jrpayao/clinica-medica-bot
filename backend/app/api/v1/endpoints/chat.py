@@ -19,6 +19,7 @@ from app.api.v1.dependencies import (
 )
 from app.core.database import AsyncSessionLocal, get_db
 from app.core.redis import get_redis_client  # noqa: E402
+from app.services.ia import limites_chat
 from app.services.ia.chat_service import ChatService
 from app.services.ia.robustez import FALLBACK_MESSAGE
 from app.services.mensageria import mascarar_telefone
@@ -54,6 +55,7 @@ class EncerrarSessaoRequest(BaseModel):
     summary="Criar sessao de chat",
 )
 async def criar_sessao(
+    request: Request,
     dados: CriarSessaoRequest,
     db: AsyncSession = Depends(get_db),
     est_id_token: Annotated[int | None, Depends(get_estabelecimento_id_chat)] = None,
@@ -65,8 +67,17 @@ async def criar_sessao(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="estabelecimento_id é obrigatório (informe no body ou autentique-se)",
         )
-    await validar_licenca_do_estabelecimento(db, estabelecimento_id)
     redis = get_redis_client()
+    # Limite por IP: sessao e anonima e cada uma grava no banco e no Redis
+    ip = request.client.host if request.client else "desconhecido"
+    if await limites_chat.sessoes_excedidas(redis, ip):
+        log.warning("chat_limite_sessoes_ip", ip=ip)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Muitas conversas iniciadas deste endereço. Tente novamente mais tarde.",
+            headers={"Retry-After": "3600"},
+        )
+    await validar_licenca_do_estabelecimento(db, estabelecimento_id)
     service = ChatService(db, redis)
     token = await service.criar_sessao(canal=dados.canal, estabelecimento_id=estabelecimento_id)
     return CriarSessaoResponse(session_token=token)

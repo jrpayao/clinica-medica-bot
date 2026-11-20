@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     # Billing Limits
     daily_limit_usd: float = 10.00
 
+    # Limites do chat publico (sem login): protegem custo de IA e disponibilidade
+    chat_mensagens_por_hora: int = 60  # por sessao (CONSTITUTION)
+    chat_mensagem_max_caracteres: int = 1000
+    chat_llm_timeout_segundos: float = 30.0
+    chat_sessoes_por_hora_por_ip: int = 20
+    chat_lock_ttl_segundos: int = 60  # vida maxima do lock por sessao (>= timeout do LLM)
+    chat_lock_espera_segundos: float = 5.0  # quanto uma mensagem espera a anterior terminar
+
     # Fuso de operação das unidades (slots guardam data/hora locais)
     app_timezone: str = "America/Sao_Paulo"
     monthly_limit_usd: float = 200.00

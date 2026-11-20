@@ -134,7 +134,8 @@ async def test_paciente_que_retorna_e_reconhecido_e_o_profissional_ve_a_triagem_
         db_session, redis, est, segundo_slot, cpf, sintoma="Agora estou com tosse seca"
     )
 
-    assert "Encontrei o seu cadastro, Maria" in respostas[5]["resposta"]
+    # T167: o chat anônimo não revela o nome do titular do CPF (reconhecimento só no servidor)
+    assert "Maria" not in respostas[5]["resposta"] and "cadastro" not in respostas[5]["resposta"]
     historicos = (await db_session.execute(select(SessaoHistorico))).scalars().all()
     assert len([h for h in historicos if h.especialidade_sugerida == "Cardiologia"]) >= 2
     retorno = (

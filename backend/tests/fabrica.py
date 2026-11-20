@@ -186,10 +186,21 @@ class RedisFalso:
     async def get(self, chave: str):
         return self.dados.get(chave)
 
-    async def set(self, chave: str, valor: str, ex: int | None = None):
+    async def set(self, chave: str, valor: str, ex: int | None = None, nx: bool = False):
+        if nx and chave in self.dados:
+            return None
         self.dados[chave] = valor
         self.ttl[chave] = ex
         return True
+
+    async def incr(self, chave: str) -> int:
+        total = int(self.dados.get(chave, 0)) + 1
+        self.dados[chave] = str(total)
+        return total
+
+    async def expire(self, chave: str, segundos: int) -> bool:
+        self.ttl[chave] = segundos
+        return chave in self.dados
 
     async def delete(self, *chaves: str):
         for chave in chaves:

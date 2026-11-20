@@ -334,8 +334,10 @@ async def test_cliente_ja_cadastrado_pelo_cpf_e_reaproveitado():
 
     assert "confirmado" in resultado["resposta"].lower()
     assert not [c for c in svc.db.add.call_args_list if isinstance(c.args[0], Cliente)]
-    assert existente.telefone == "(11) 98765-4321"
-    assert existente.email == "pedro@exemplo.com.br"
+    # T167: o chat anônimo não completa nem troca o contato do cadastro existente
+    assert existente.telefone is None
+    assert existente.email is None
+    assert "98765-4321" not in resultado["resposta"]
 
 
 async def test_sem_cpf_na_sessao_volta_a_pedir_em_vez_de_gravar_placeholder():
