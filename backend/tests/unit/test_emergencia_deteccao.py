@@ -52,6 +52,25 @@ POSITIVOS = [
     "intoxicação por remédio",
     "acho que estou tendo um infarto",
     "ela parou de respirar",
+    "quero tirar a própria vida",
+    "vou acabar com a própria vida",
+    "tirar a minha vida",
+    "ele quer se matar",
+    "ela tentou se matar",
+    "tentei me matar",
+    "queria morrer",
+    "penso em morrer todo dia",
+    "vou me jogar da ponte",
+    "meu pai está desacordado",
+    "mal consigo respirar",
+    "ele está respirando com dificuldade",
+    "estou com dor de peito",
+    "fraqueza do lado esquerdo",
+    "fraqueza no lado direito do corpo",
+    "não tenho febre mas estou com dor no peito",
+    "não tenho falta de ar, mas desmaiei",
+    "sem dor de cabeça, quero me matar",
+    "não tenho dor no peito mas quero morrer",
 ]
 
 NEGATIVOS = [
@@ -64,6 +83,17 @@ NEGATIVOS = [
     "tenho febre baixa",
     "preciso renovar a receita",
     "dor no joelho",
+    "morri de rir com essa piada",
+    "vou morrer de rir",
+    "estou morrendo de vergonha",
+    "quero morrer de vergonha",
+    "não tenho falta de ar",
+    "nao sinto dor no peito",
+    "sem dor no peito",
+    "nunca tive convulsão",
+    "não estou com falta de ar nem tontura",
+    "não tenho nenhuma dor no peito",
+    "não tive desmaio",
     "a sala esta sem ar condicionado",
     "",
 ]
@@ -84,6 +114,42 @@ def test_ideacao_suicida_menciona_cvv_188():
     assert "188" in MENSAGEM_EMERGENCIA_SAUDE_MENTAL
     assert "192" in MENSAGEM_EMERGENCIA_SAUDE_MENTAL
     assert classificar_emergencia("convulsão") == "CLINICA"
+
+
+def test_negacao_so_de_sintomas_clinicos_nunca_de_ideacao_suicida():
+    assert classificar_emergencia("nao tenho falta de ar") is None
+    assert classificar_emergencia("não tenho febre mas estou com dor no peito") == "CLINICA"
+    assert classificar_emergencia("não tenho vontade de viver, quero me matar") == "SAUDE_MENTAL"
+
+
+def test_mensagem_tem_saida_para_falar_com_humano():
+    assert "recepção da clínica" in MENSAGEM_EMERGENCIA_E_SAIDA("CLINICA", None)
+    assert "(11) 4000-1234" in MENSAGEM_EMERGENCIA_E_SAIDA("CLINICA", "ligue (11) 4000-1234")
+
+
+def MENSAGEM_EMERGENCIA_E_SAIDA(cat, contato):
+    from app.services.ia.triagem import mensagem_da_emergencia
+
+    return mensagem_da_emergencia(cat, contato)
+
+
+async def test_whatsapp_pendente_ideacao_suicida_recebe_cvv_188():
+    from app.services.whatsapp_respostas import tratar_resposta_pendente
+
+    with patch("app.services.whatsapp_respostas.obter_pendencia", AsyncMock(return_value={"tipo": "fila"})):
+        r = await tratar_resposta_pendente(AsyncMock(), AsyncMock(), "5511", "quero me matar")
+        assert "188" in r and "192" in r
+        r = await tratar_resposta_pendente(AsyncMock(), AsyncMock(), "5511", "dor forte no peito")
+        assert "192" in r and "188" not in r
+
+
+async def test_bloqueio_informa_contato_da_unidade(service, mock_redis):
+    mock_redis.get.return_value = _sessao("OUVINDO_SINTOMAS", estabelecimento_id=1)
+    service.db.get = AsyncMock(return_value=type("U", (), {"telefone": "1140001234"})())
+    r = await service.processar_mensagem("t", "dor forte no peito")
+    assert "1140001234" in r["resposta"]
+    salvo = json.loads(mock_redis.set.call_args.args[1])
+    assert "1140001234" in salvo["emergencia_contato"]
 
 
 # ---- fluxo do chat -------------------------------------------------------

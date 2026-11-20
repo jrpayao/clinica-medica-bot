@@ -41,9 +41,11 @@ MENSAGEM_EMERGENCIA_SAUDE_MENTAL = (
 # acentos, espacos colapsados). "_G" admite ate 3 palavras intermediarias
 # ("dor muito forte no peito"). Cada item e (categoria, regex).
 _G = r"(?:\s+\w+){0,3}"
+# "morrer de rir" e afins nao sao ideacao suicida
+_IDIOMA = r"(?:rir|riso|vergonha|fome|saudades?|sono|medo|raiva|frio|calor|sede|curiosidade|inveja|cansaco|tedio)"
 _PADROES_BRUTOS: list[tuple[str, str]] = [
     # Cardiaco
-    ("CLINICA", rf"\bdor{_G}\s+(?:no|do|em|num)\s+(?:o\s+)?(?:peito|coracao)\b"),
+    ("CLINICA", rf"\bdor{_G}\s+(?:no|do|em|num|de)\s+(?:o\s+)?(?:peito|coracao)\b"),
     ("CLINICA", r"\b(?:aperto|pressao|queimacao)\s+(?:forte\s+)?(?:no|do)\s+peito\b"),
     ("CLINICA", r"\b(?:infarto|ataque\s+cardiaco|parada\s+cardiaca|parou\s+de\s+respirar)\b"),
     # Respiratorio
@@ -56,11 +58,13 @@ _PADROES_BRUTOS: list[tuple[str, str]] = [
     ("CLINICA", r"\b(?:convuls\w+|ataque\s+epileptico)\b"),
     ("CLINICA", r"\bperda\s+de\s+consciencia\b"),
     ("CLINICA", r"\bperd(?:eu|i|emos)\s+(?:a\s+|os\s+)?(?:consciencia|sentidos)\b"),
-    ("CLINICA", r"\b(?:desmai\w+|inconsciente|nao\s+acorda)\b"),
+    ("CLINICA", r"\b(?:desmai\w+|inconsciente|desacordad[ao]|nao\s+acorda)\b"),
+    ("CLINICA", r"\bmal\s+consigo\s+respirar\b"),
+    ("CLINICA", r"\brespirando\s+(?:com\s+dificuldade|mal|muito\s+mal)\b"),
     # AVC
     ("CLINICA", r"\b(?:avc|derrame|paralisia)\b"),
     ("CLINICA", r"\b(?:boca|rosto|face)\s+(?:ficou\s+|esta\s+)?(?:torta|torto|caida|caido)\b"),
-    ("CLINICA", rf"\b(?:fraqueza|formigamento|dormencia|sem\s+forca){_G}\s+(?:de|em|num|no)\s+(?:um\s+)?lado\b"),
+    ("CLINICA", rf"\b(?:fraqueza|formigamento|dormencia|sem\s+forca){_G}\s+(?:de|em|num|no|do|da|nesse|neste)\s+(?:um\s+|o\s+)?lado\b"),
     ("CLINICA", r"\bfala\s+(?:arrastada|enrolada|embolada)\b"),
     ("CLINICA", r"\b(?:perdi\s+a\s+fala|nao\s+consigo\s+falar)\b"),
     # Hemorragia
@@ -81,9 +85,11 @@ _PADROES_BRUTOS: list[tuple[str, str]] = [
     ("CLINICA", rf"\b(?:tomou|tomei){_G}\s+(?:muitos|varios|todos\s+os)\s+(?:remedios|comprimidos)\b"),
     # Ideacao suicida (orientacao inclui CVV 188)
     ("SAUDE_MENTAL", r"\bsuicid\w+\b"),
-    ("SAUDE_MENTAL", r"\b(?:quero|vou|pensando\s+em|penso\s+em)\s+(?:me\s+matar|morrer|me\s+suicidar)\b"),
-    ("SAUDE_MENTAL", r"\b(?:tirar|acabar\s+com)\s+(?:a\s+)?(?:minha\s+)?vida\b"),
-    ("SAUDE_MENTAL", r"\bnao\s+(?:quero|aguento)\s+mais\s+viver\b"),
+    ("SAUDE_MENTAL", rf"\b(?:me|se)\s+(?:matar|suicidar)\b(?!\s+de\s+{_IDIOMA})"),
+    ("SAUDE_MENTAL", rf"\b(?:quero|queria|quer|vou|vai|pensando\s+em|penso\s+em|pensei\s+em|tentei|tentou|tentar|desejo)\s+morrer\b(?!\s+de\s+{_IDIOMA})"),
+    ("SAUDE_MENTAL", r"\b(?:me|se)\s+jogar\s+(?:da|do|de)\s+(?:ponte|janela|predio|alto|sacada|viaduto)\b"),
+    ("SAUDE_MENTAL", r"\b(?:tirar|tirei|tirou|acabar|acabei|acabou)\s+(?:com\s+)?(?:a\s+)?(?:(?:minha|propria|sua)\s+)*vida\b"),
+    ("SAUDE_MENTAL", r"\bnao\s+(?:quero|aguento|consigo)\s+mais\s+viver\b"),
 ]
 _PADROES_EMERGENCIA = [(cat, re.compile(rx)) for cat, rx in _PADROES_BRUTOS]
 
@@ -96,20 +102,37 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", sem_acento).strip()
 
 
+# Negacao estreita: so vale se o negador vem logo antes do sintoma, na mesma oracao
+# ("nao tenho falta de ar", "sem dor no peito"). Nunca se aplica a ideacao suicida.
+_NEGADOR_ANTES = re.compile(
+    r"(?:\bnao\s+(?:tenho|tem|tive|sinto|sente|senti|estou\s+com|to\s+com|estou\s+sentindo|apresenta|ha)"
+    r"|\bnunca\s+(?:tive|senti|tenho)|\bsem|\bnega)\s+(?:\w+\s+){0,2}$"
+)
+_FIM_DE_ORACAO = re.compile(r"[,;.!?]|\b(?:mas|porem|contudo|entretanto)\b")
+
+
+def _negado(normalizado: str, inicio: int) -> bool:
+    antes = _FIM_DE_ORACAO.split(normalizado[:inicio])[-1]
+    return _NEGADOR_ANTES.search(antes) is not None
+
+
 def classificar_emergencia(texto: str) -> str | None:
     """Devolve a categoria ("CLINICA" ou "SAUDE_MENTAL") da emergencia, ou None.
 
     Padroes sobre texto normalizado. Sem LLM: decisao deterministica e auditavel.
-    Saude mental tem precedencia (a orientacao inclui o CVV 188).
+    Saude mental tem precedencia (a orientacao inclui o CVV 188) e nunca e negada.
+    Sintomas clinicos negados ("nao tenho falta de ar") nao contam, mas basta um
+    sintoma nao negado na mensagem para disparar.
     """
     normalizado = _normalizar(texto or "")
     achada: str | None = None
     for categoria, padrao in _PADROES_EMERGENCIA:
-        if padrao.search(normalizado):
+        for m in padrao.finditer(normalizado):
             if categoria == "SAUDE_MENTAL":
-                achada = categoria
-                break
-            achada = achada or categoria
+                log.warning("emergencia_detectada", categoria=categoria)
+                return categoria
+            if not _negado(normalizado, m.start()):
+                achada = "CLINICA"
     if achada:
         log.warning("emergencia_detectada", categoria=achada)
     return achada
@@ -120,9 +143,13 @@ def detectar_emergencia(texto: str) -> bool:
     return classificar_emergencia(texto) is not None
 
 
-def mensagem_da_emergencia(categoria: str | None) -> str:
-    """Texto de orientacao (SAMU 192; CVV 188 em saude mental)."""
-    return MENSAGEM_EMERGENCIA_SAUDE_MENTAL if categoria == "SAUDE_MENTAL" else MENSAGEM_EMERGENCIA
+CONTATO_PADRAO = "fale com a recepção da clínica"
+
+
+def mensagem_da_emergencia(categoria: str | None, contato: str | None = None) -> str:
+    """Texto de orientacao (SAMU 192; CVV 188 em saude mental) + saida para falar com humano."""
+    base = MENSAGEM_EMERGENCIA_SAUDE_MENTAL if categoria == "SAUDE_MENTAL" else MENSAGEM_EMERGENCIA
+    return f"{base}\n\nSe isso foi um engano, {contato or CONTATO_PADRAO}."
 
 
 def classificar_urgencia(

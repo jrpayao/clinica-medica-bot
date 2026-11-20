@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.avaliacao_service import PRAZO_COMENTARIO_S, registrar_comentario, registrar_nota
 from app.services.fila_espera_service import responder_oferta_fila
-from app.services.ia.triagem import MENSAGEM_EMERGENCIA, detectar_emergencia
+from app.services.ia.triagem import classificar_emergencia, mensagem_da_emergencia
 from app.services.mensageria import limpar_pendencia, obter_pendencia, registrar_pendencia
 from app.services.reagendamento_service import responder_reagendamento
 
@@ -24,8 +24,9 @@ async def tratar_resposta_pendente(db: AsyncSession, redis, telefone: str, mensa
         return None
 
     # Regra de ouro do chat vale aqui também: emergência vem antes de qualquer fluxo
-    if detectar_emergencia(mensagem):
-        return MENSAGEM_EMERGENCIA
+    categoria = classificar_emergencia(mensagem)
+    if categoria:
+        return mensagem_da_emergencia(categoria)
 
     tipo = pendencia.get("tipo")
     log.info("whatsapp_resposta_pendente", tipo=tipo)

@@ -628,7 +628,11 @@ class ChatService:
         categoria = classificar_emergencia(mensagem)
         if categoria or session_data.get("emergencia_bloqueada"):
             categoria = categoria or session_data.get("emergencia_categoria")
-            texto_emergencia = mensagem_da_emergencia(categoria)
+            if "emergencia_contato" not in session_data:
+                session_data["emergencia_contato"] = await self._contato_da_unidade(
+                    session_data.get("estabelecimento_id")
+                )
+            texto_emergencia = mensagem_da_emergencia(categoria, session_data["emergencia_contato"])
             log.warning(
                 "emergencia_detectada_chat",
                 token=session_token[:8] + "...",
@@ -917,13 +921,31 @@ class ChatService:
         await self._salvar_sessao(session_token, session_data)
         return {"resposta": resposta, "estado": estado, "emergencia": False, "sessao_expirada": False, **extras}
 
+    async def _contato_da_unidade(self, estabelecimento_id: int | None) -> str | None:
+        """Frase com o telefone da unidade (para quem acionou a emergencia por engano)."""
+        if not estabelecimento_id:
+            return None
+        try:
+            from app.models.estabelecimento import EstabelecimentoSaude
+
+            unidade = await self.db.get(EstabelecimentoSaude, estabelecimento_id)
+            telefone = getattr(unidade, "telefone", None)
+        except Exception:  # contato e acessorio: nunca pode impedir o aviso de emergencia
+            log.warning("emergencia_contato_indisponivel", estabelecimento_id=estabelecimento_id)
+            return None
+        if isinstance(telefone, str) and telefone.strip():
+            return f"ligue para a clínica no {telefone.strip()} ou fale com a recepção"
+        return None
+
     @staticmethod
     def _bloqueio_emergencia(session_data: dict) -> dict | None:
         """Defesa em profundidade: sessao com emergencia nunca agenda."""
         if not session_data.get("emergencia_bloqueada"):
             return None
         return {
-            "resposta": mensagem_da_emergencia(session_data.get("emergencia_categoria")),
+            "resposta": mensagem_da_emergencia(
+                session_data.get("emergencia_categoria"), session_data.get("emergencia_contato")
+            ),
             "estado": session_data.get("estado", ChatEstado.START),
             "emergencia": True,
             "sessao_expirada": False,
