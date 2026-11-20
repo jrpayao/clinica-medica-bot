@@ -7,5 +7,7 @@ export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
   if (auth.sessaoValida() || (await auth.renovar())) return true;
+  // Sem conexão a sessão continua guardada: a tela abre e as chamadas tentam renovar de novo
+  if (auth.semConexao()) return true;
   return router.createUrlTree(['/auth']);
 };

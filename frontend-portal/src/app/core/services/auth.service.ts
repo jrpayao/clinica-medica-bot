@@ -40,6 +40,8 @@ export class AuthService {
   );
 
   readonly estaAutenticado = computed(() => !!this._token());
+  /** A última renovação falhou por rede ou servidor: os tokens foram mantidos e a próxima chamada tenta de novo. */
+  readonly semConexao = signal(false);
 
   async solicitarSms(cpf: string): Promise<SmsResponse> {
     return firstValueFrom(
@@ -88,9 +90,18 @@ export class AuthService {
         this.api.post<TokenResponse>('/auth/refresh', { refresh_token: refresh })
       );
       this._salvarTokens(res);
+      this.semConexao.set(false);
       return true;
-    } catch {
-      this.logout();
+    } catch (erro) {
+      // Só o servidor dizendo que o refresh não vale encerra a sessão. Rede caída ou 5xx não pode
+      // deslogar: entrar de novo custa um código por WhatsApp, limitado a 3 pedidos por 15 minutos.
+      const status = (erro as { status?: number } | null)?.status;
+      if (status === 400 || status === 401 || status === 403) {
+        this.semConexao.set(false);
+        this.logout();
+      } else {
+        this.semConexao.set(true);
+      }
       return false;
     }
   }

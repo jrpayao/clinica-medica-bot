@@ -40,6 +40,9 @@ export interface WsMensagem {
 
 const MAX_TENTATIVAS = 5;
 
+/** Tempo que a conexão precisa ficar aberta para contar como boa e zerar as tentativas. */
+export const ESTABILIDADE_MS = 10_000;
+
 /** 1s, 2s, 4s, 8s, 15s (teto): reconexão automática com espera crescente. */
 export function atrasoReconexaoMs(tentativa: number): number {
   return Math.min(1000 * 2 ** tentativa, 15_000);
@@ -52,6 +55,7 @@ export class ChatService {
   private tokenWs: string | null = null;
   private tentativas = 0;
   private temporizador: ReturnType<typeof setTimeout> | null = null;
+  private temporizadorEstavel: ReturnType<typeof setTimeout> | null = null;
   private encerrando = false;
 
   // Sinais base
@@ -111,13 +115,20 @@ export class ChatService {
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
-      this.tentativas = 0;
+      // Não zera já: um servidor que aceita e fecha na hora (1011) giraria num laço de 1 s.
+      // Só conta como boa a conexão que recebe algo do servidor ou fica aberta um tempo.
+      this._cancelarEstabilidade();
+      this.temporizadorEstavel = setTimeout(() => {
+        this.temporizadorEstavel = null;
+        if (this.ws === ws) this.tentativas = 0;
+      }, ESTABILIDADE_MS);
       this.reconectando.set(false);
       this.conexaoPerdida.set(false);
       this.conectado.set(true);
     };
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
+      this.tentativas = 0;
       try {
         this._processarMensagemWs(JSON.parse(event.data));
       } catch {
@@ -133,6 +144,7 @@ export class ChatService {
 
   private _aoFechar(ws: WebSocket): void {
     if (this.ws !== ws) return; // conexão antiga, já substituída ou encerrada
+    this._cancelarEstabilidade();
     this.ws = null;
     this.conectado.set(false);
     this.digitando.set(false);
@@ -152,7 +164,13 @@ export class ChatService {
     }, atrasoReconexaoMs(this.tentativas));
   }
 
+  private _cancelarEstabilidade(): void {
+    if (this.temporizadorEstavel) clearTimeout(this.temporizadorEstavel);
+    this.temporizadorEstavel = null;
+  }
+
   private _cancelarReconexao(): void {
+    this._cancelarEstabilidade();
     if (this.temporizador) clearTimeout(this.temporizador);
     this.temporizador = null;
     this.reconectando.set(false);

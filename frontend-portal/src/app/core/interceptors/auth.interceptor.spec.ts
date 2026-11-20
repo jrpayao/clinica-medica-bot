@@ -6,7 +6,7 @@ import { firstValueFrom, of, throwError } from 'rxjs';
 import { authInterceptor } from './auth.interceptor';
 import { AuthService } from '../services/auth.service';
 
-function montar(token: string | null, renovar: () => Promise<boolean>, novoToken = 'novo') {
+function montar(token: string | null, renovar: () => Promise<boolean>, novoToken = 'novo', semConexao = false) {
   let atual = token;
   const auth = {
     getToken: () => atual,
@@ -16,6 +16,7 @@ function montar(token: string | null, renovar: () => Promise<boolean>, novoToken
       return ok;
     }),
     logout: vi.fn(() => { atual = null; }),
+    semConexao: vi.fn(() => semConexao),
   };
   const router = { navigateByUrl: vi.fn() };
   const injector = Injector.create({
@@ -55,6 +56,14 @@ describe('authInterceptor', () => {
     await expect(rodar('/v1/paciente/atendimentos', next)).rejects.toBeInstanceOf(HttpErrorResponse);
     expect(auth.logout).toHaveBeenCalled();
     expect(router.navigateByUrl).toHaveBeenCalledWith('/auth');
+  });
+
+  it('se a renovação falha por falta de conexão, não encerra a sessão nem vai ao login', async () => {
+    const { rodar, auth, router } = montar('velho', async () => false, 'novo', true);
+    const next = vi.fn().mockReturnValue(erro401('/v1/paciente/atendimentos'));
+    await expect(rodar('/v1/paciente/atendimentos', next)).rejects.toBeInstanceOf(HttpErrorResponse);
+    expect(auth.logout).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('no chat, se a renovação falha, segue anônimo sem redirecionar', async () => {

@@ -30,7 +30,12 @@ describe('authGuard', () => {
   });
 
   it('redireciona para /auth sem sessão', async () => {
-    const { resultado, tree } = rodar({ sessaoValida: () => false, renovar: async () => false });
+    const { resultado, tree } = rodar({ sessaoValida: () => false, renovar: async () => false, semConexao: (() => false) as any });
     expect(await resultado).toBe(tree);
+  });
+
+  it('sem conexão para renovar mantém a tela aberta (os tokens continuam guardados)', async () => {
+    const { resultado } = rodar({ sessaoValida: () => false, renovar: async () => false, semConexao: (() => true) as any });
+    expect(await resultado).toBe(true);
   });
 });

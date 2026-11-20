@@ -26,6 +26,8 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       return from(auth.renovar()).pipe(
         switchMap((renovou) => {
           if (renovou) return next(comToken(req, auth.getToken()!));
+          // Sem rede ou servidor fora: mantém a sessão; a próxima chamada tenta renovar de novo
+          if (auth.semConexao()) return throwError(() => err);
           auth.logout();
           // O chat aceita visitante: segue sem credencial. O resto volta ao login.
           if (req.url.includes('/chat/')) return next(req);

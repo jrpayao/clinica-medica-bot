@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Injector } from '@angular/core';
 import { ApiService } from './api.service';
-import { ChatService, atrasoReconexaoMs } from './chat.service';
+import { ChatService, atrasoReconexaoMs, ESTABILIDADE_MS } from './chat.service';
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -101,6 +101,41 @@ describe('ChatService — conexão', () => {
     vi.advanceTimersByTime(atrasoReconexaoMs(0));
     FakeWebSocket.instancias[1].abrir();
     expect(svc.reconectando()).toBe(false);
+    vi.advanceTimersByTime(ESTABILIDADE_MS); // ficou aberta: a conexão é considerada boa
+    FakeWebSocket.instancias[1].cair();
+    const antes = FakeWebSocket.instancias.length;
+    vi.advanceTimersByTime(atrasoReconexaoMs(0));
+    expect(FakeWebSocket.instancias).toHaveLength(antes + 1);
+  });
+
+  it('servidor que aceita e fecha na hora (1011) não gera laço de 1 s: o atraso cresce até desistir', () => {
+    const svc = criar();
+    svc.conectar('tok');
+    const atrasos: number[] = [];
+    for (let i = 0; i < 20 && !svc.conexaoPerdida(); i++) {
+      const ws = FakeWebSocket.instancias[FakeWebSocket.instancias.length - 1];
+      ws.abrir();
+      ws.cair();
+      const antes = FakeWebSocket.instancias.length;
+      let ms = 0;
+      while (FakeWebSocket.instancias.length === antes && !svc.conexaoPerdida() && ms < 60_000) {
+        vi.advanceTimersByTime(500);
+        ms += 500;
+      }
+      atrasos.push(ms);
+    }
+    expect(svc.conexaoPerdida()).toBe(true);
+    expect(atrasos.length).toBeLessThanOrEqual(7);
+    expect(atrasos[3]).toBeGreaterThan(atrasos[0]);
+  });
+
+  it('uma mensagem do servidor já prova que a conexão é boa e zera as tentativas', () => {
+    const svc = criar();
+    svc.conectar('tok');
+    FakeWebSocket.instancias[0].cair();
+    vi.advanceTimersByTime(atrasoReconexaoMs(0));
+    FakeWebSocket.instancias[1].abrir();
+    FakeWebSocket.instancias[1].receber(JSON.stringify({ resposta: 'oi' }));
     FakeWebSocket.instancias[1].cair();
     const antes = FakeWebSocket.instancias.length;
     vi.advanceTimersByTime(atrasoReconexaoMs(0));
