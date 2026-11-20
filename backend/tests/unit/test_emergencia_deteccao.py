@@ -220,3 +220,45 @@ async def test_caminhos_de_agendamento_recusam_sessao_com_emergencia(service, me
     )
     assert r["emergencia"] is True
     assert "192" in r["resposta"]
+
+
+# ---- emergencia com a sessao ocupada (lock nao adquirido) -----------------
+
+
+async def test_emergencia_com_lock_ocupado_orienta_e_bloqueia_agendamento_depois(service):
+    """I1: sem o lock, a emergencia ainda recebe SAMU e o bloqueio vale para o agendamento seguinte."""
+    guardado: dict[str, str] = {}
+    sessao = _sessao("CONFIRMANDO")
+
+    async def get(chave):
+        return sessao if chave == "chat:session:t" else guardado.get(chave)
+
+    async def set_(chave, valor, **_):
+        guardado[chave] = valor
+        return True
+
+    service.redis.get = AsyncMock(side_effect=get)
+    service.redis.set = AsyncMock(side_effect=set_)
+
+    with patch("app.services.ia.chat_service.limites_chat.LockDaSessao") as lock_cls:
+        lock_cls.return_value.adquirir = AsyncMock(return_value=False)
+        r = await service.processar_mensagem("t", "estou com muita dor no peito")
+    assert r["emergencia"] is True
+    assert "192" in r["resposta"]
+    assert "Ainda estou processando" not in r["resposta"]
+
+    # depois, com o lock livre, o agendamento e recusado mesmo com a sessao antiga sem a marca
+    with patch.object(service, "_criar_llm") as llm:
+        r2 = await service.processar_mensagem("t", "sim")
+    llm.assert_not_called()
+    assert r2["emergencia"] is True
+    assert "192" in r2["resposta"]
+
+
+async def test_emergencia_sem_lock_de_saude_mental_usa_cvv(service):
+    service.redis.set = AsyncMock(return_value=True)
+    with patch("app.services.ia.chat_service.limites_chat.LockDaSessao") as lock_cls:
+        lock_cls.return_value.adquirir = AsyncMock(return_value=False)
+        r = await service.processar_mensagem("t", "quero me matar")
+    assert r["emergencia"] is True
+    assert "188" in r["resposta"]

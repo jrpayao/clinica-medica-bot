@@ -294,7 +294,21 @@ class ChatService:
         data = await self.redis.get(f"chat:session:{session_token}")
         if data is None:
             return None
-        return json.loads(data)
+        sessao = json.loads(data)
+        marca = await self._marca_emergencia(session_token)
+        if marca is not None:
+            sessao["emergencia_bloqueada"] = True
+            sessao["emergencia_categoria"] = sessao.get("emergencia_categoria") or marca.get("categoria")
+        return sessao
+
+    async def _marca_emergencia(self, session_token: str) -> dict | None:
+        """Bloqueio gravado por uma mensagem de emergencia que nao conseguiu o lock da sessao."""
+        try:
+            bruto = await self.redis.get(f"chat:emergencia:{session_token}")
+            marca = json.loads(bruto) if isinstance(bruto, (str, bytes)) else None
+        except Exception:
+            return None
+        return marca if isinstance(marca, dict) and marca.get("emergencia") is True else None
 
     async def _salvar_sessao(self, session_token: str, session_data: dict) -> None:
         """Salva sessao no Redis com TTL renovado."""
@@ -615,11 +629,34 @@ class ChatService:
 
         lock = limites_chat.LockDaSessao(self.redis, session_token)
         if not await lock.adquirir():
+            if emergencia:
+                return await self._emergencia_sem_lock(session_token, classificar_emergencia(mensagem))
             return self._recusa(limites_chat.MSG_SESSAO_OCUPADA)
         try:
             return await self._processar_mensagem(session_token, mensagem, session_id_db)
         finally:
             await lock.liberar()
+
+    async def _emergencia_sem_lock(self, session_token: str, categoria: str | None) -> dict:
+        """Emergencia com a sessao ocupada: orienta e grava o bloqueio em chave propria.
+
+        Nao da para mexer na sessao (quem tem o lock a regrava inteira ao terminar); a chave
+        `chat:emergencia:*` e aplicada por `_carregar_sessao`, valendo para todo caminho de agendamento.
+        """
+        log.warning("emergencia_detectada_chat_sem_lock", token=session_token[:8] + "...")
+        try:
+            await self.redis.set(
+                f"chat:emergencia:{session_token}",
+                json.dumps({"emergencia": True, "categoria": categoria}),
+                ex=CHAT_SESSION_TTL,
+            )
+        except Exception as erro:  # a orientacao ao paciente nunca pode depender do Redis
+            log.error("emergencia_bloqueio_nao_gravado", erro=str(erro)[:200])
+        return {
+            "resposta": mensagem_da_emergencia(categoria),
+            "emergencia": True,
+            "sessao_expirada": False,
+        }
 
     @staticmethod
     def _recusa(texto: str) -> dict:
