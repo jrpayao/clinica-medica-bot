@@ -8,11 +8,13 @@ Responsabilidades:
 - Verificar quotas por plano (médicos, consultas/mês)
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.core import cache
 from app.core.config import PLANO_QUOTAS, TRIAL_DIAS
@@ -119,7 +121,7 @@ class LicencaService:
         )
         self.db.add(licenca)
         await self.db.flush()
-        await cache.apagar(cache.chave_licenca(estabelecimento_id))
+        await self._invalidar_cache(estabelecimento_id)
         await self.db.refresh(licenca)
         log.info(
             "licenca_trial_criada",
@@ -174,7 +176,7 @@ class LicencaService:
             est.plano = plano
 
         await self.db.flush()
-        await cache.apagar(cache.chave_licenca(estabelecimento_id))
+        await self._invalidar_cache(estabelecimento_id)
         await self.db.refresh(licenca)
         log.info(
             "licenca_ativada",
@@ -186,6 +188,25 @@ class LicencaService:
             admin_id=admin_id,
         )
         return licenca
+
+    async def _invalidar_cache(self, estabelecimento_id: int) -> None:
+        """Apaga a licença do cache agora e de novo depois do commit.
+
+        Só apagar antes do commit deixa uma janela: outra requisição lê o valor antigo do banco e o
+        recoloca no cache por até 60 s. O segundo apagão (após o commit) fecha essa janela.
+        """
+        chave = cache.chave_licenca(estabelecimento_id)
+        await cache.apagar(chave)
+
+        def _apos_commit(_sessao) -> None:
+            try:
+                asyncio.get_running_loop().create_task(cache.apagar(chave))
+            except RuntimeError:
+                log.warning("licenca_cache_pos_commit_sem_loop", estabelecimento_id=estabelecimento_id)
+
+        sessao = getattr(self.db, "sync_session", None)
+        if isinstance(sessao, Session):
+            event.listen(sessao, "after_commit", _apos_commit, once=True)
 
     async def suspender(
         self, estabelecimento_id: int, admin_id: int, motivo: str
@@ -203,7 +224,7 @@ class LicencaService:
         licenca.motivo_suspensao = motivo
 
         await self.db.flush()
-        await cache.apagar(cache.chave_licenca(estabelecimento_id))
+        await self._invalidar_cache(estabelecimento_id)
         await self.db.refresh(licenca)
         log.info(
             "licenca_suspensa",
@@ -240,7 +261,7 @@ class LicencaService:
         licenca.motivo_suspensao = None
 
         await self.db.flush()
-        await cache.apagar(cache.chave_licenca(estabelecimento_id))
+        await self._invalidar_cache(estabelecimento_id)
         await self.db.refresh(licenca)
         log.info(
             "licenca_reativada",

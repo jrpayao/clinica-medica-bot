@@ -323,3 +323,17 @@ async def test_quota_consultas_enterprise_ilimitado():
 
     service = LicencaService(db)
     await service.verificar_quota_consultas_mes(1, "enterprise")
+
+
+async def test_cache_da_licenca_e_apagado_de_novo_depois_do_commit(db_session):
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from app.services.licenca_service import LicencaService
+
+    with patch("app.services.licenca_service.cache.apagar", new=AsyncMock()) as apagar:
+        await LicencaService(db_session)._invalidar_cache(123)
+        assert apagar.await_count == 1
+        await db_session.commit()
+        await asyncio.sleep(0)
+        assert apagar.await_count == 2
