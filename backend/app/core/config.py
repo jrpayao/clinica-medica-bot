@@ -86,7 +86,8 @@ class Settings(BaseSettings):
     teleconsulta_documentos_dias: int = 30
     # URL publica da API (usada onde o Host da requisicao nao e confiavel, ex.: logo da sala Jitsi)
     api_public_url: str = ""
-    # So com proxy reverso confiavel (CapRover/Nginx): usa o primeiro IP de X-Forwarded-For como IP do cliente
+    # So com proxy reverso confiavel (CapRover/Nginx): usa o ULTIMO IP de X-Forwarded-For (o que o proprio proxy acrescentou).
+    # Supoe um unico proxy confiavel: a porta da API NAO pode ficar exposta direto, so atras do proxy
     trusted_proxy: bool = False
 
     # Observabilidade

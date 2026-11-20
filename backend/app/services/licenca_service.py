@@ -25,6 +25,8 @@ from app.models.profissional_estabelecimento import ProfissionalEstabelecimento
 
 log = structlog.get_logger(__name__)
 
+_TAREFAS_DE_CACHE: set[asyncio.Task] = set()
+
 
 class LicencaExpiradaError(Exception):
     pass
@@ -200,7 +202,9 @@ class LicencaService:
 
         def _apos_commit(_sessao) -> None:
             try:
-                asyncio.get_running_loop().create_task(cache.apagar(chave))
+                tarefa = asyncio.get_running_loop().create_task(cache.apagar(chave))
+                _TAREFAS_DE_CACHE.add(tarefa)  # referência forte: o loop só guarda referência fraca
+                tarefa.add_done_callback(_TAREFAS_DE_CACHE.discard)
             except RuntimeError:
                 log.warning("licenca_cache_pos_commit_sem_loop", estabelecimento_id=estabelecimento_id)
 

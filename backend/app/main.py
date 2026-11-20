@@ -151,7 +151,8 @@ async def health_ready() -> JSONResponse:
         async with httpx.AsyncClient(timeout=2.0) as http:
             r = await http.get(f"{settings.qdrant_url}/readyz")
         componentes["qdrant"] = "ok" if r.status_code == 200 else "falha"
-    except Exception:
+    except Exception as e:
+        log.warning("health_qdrant_falhou", erro=type(e).__name__)
         componentes["qdrant"] = "falha"
     pronto = componentes["database"] == "ok" and componentes["redis"] == "ok"
     return JSONResponse(
