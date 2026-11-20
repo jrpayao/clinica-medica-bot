@@ -48,3 +48,31 @@ def test_traceback_logado_sai_mascarado(capsys):
     assert "ValueError" in saida  # o traceback aparece, só que mascarado
     assert "123.456.789-09" not in saida
     assert "maria@x.com" not in saida
+
+
+def test_dict_que_contem_a_si_mesmo_nao_quebra():
+    d: dict = {"event": "x"}
+    d["eu"] = d
+    saida = mascarar_dados_pessoais(None, "info", d)
+    assert saida["eu"] == {"event": "x", "eu": "[ciclo]"} or saida["eu"] == "[ciclo]"
+
+
+def test_lista_que_contem_a_si_mesma_nao_quebra():
+    lista: list = ["a"]
+    lista.append(lista)
+    saida = mascarar_dados_pessoais(None, "info", {"event": "x", "l": lista})
+    assert saida["l"][0] == "a"
+    assert saida["l"][1] == "[ciclo]"
+
+
+def test_aninhamento_muito_fundo_nao_quebra():
+    fundo: dict = {"cpf": "123.456.789-09"}
+    for _ in range(5000):
+        fundo = {"n": fundo}
+    saida = mascarar_dados_pessoais(None, "info", {"event": "x", "d": fundo})
+    assert "123.456.789-09" not in repr(saida)
+
+
+def test_chave_de_dict_com_cpf_e_mascarada():
+    saida = mascarar_dados_pessoais(None, "info", {"event": "x", "d": {"123.456.789-09": 1}})
+    assert "123.456.789-09" not in repr(saida)
