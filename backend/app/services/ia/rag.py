@@ -36,9 +36,24 @@ def get_qdrant_client() -> QdrantClient:
     return QdrantClient(url=settings.qdrant_url)
 
 
+def _garantir_indice_da_unidade(client: QdrantClient) -> None:
+    """Indice do campo usado em todo filtro de busca (a unidade). Idempotente: criar de novo é inofensivo."""
+    client.create_payload_index(
+        collection_name=COLLECTION_NAME,
+        field_name="estabelecimento_id",
+        field_schema=PayloadSchemaType.INTEGER,
+    )
+
+
 def criar_collection_se_nao_existe(client: QdrantClient) -> None:
-    """Cria collection de protocolos se nao existe."""
+    """Cria a collection de protocolos se não existe e garante o índice de `estabelecimento_id`.
+
+    Collection criada antes do isolamento por unidade não tinha o índice: ele é criado também quando a
+    collection já existe. Pontos antigos sem `estabelecimento_id` não aparecem em nenhuma busca (o filtro
+    exige a unidade); para recuperá-los, reindexe os documentos (reenvie-os pela ingestão do RAG).
+    """
     if client.collection_exists(COLLECTION_NAME):
+        _garantir_indice_da_unidade(client)
         log.info("qdrant_collection_existe", collection=COLLECTION_NAME)
         return
 
@@ -49,12 +64,7 @@ def criar_collection_se_nao_existe(client: QdrantClient) -> None:
             distance=Distance.COSINE,
         ),
     )
-    # Indice do campo usado em todo filtro de busca (a unidade)
-    client.create_payload_index(
-        collection_name=COLLECTION_NAME,
-        field_name="estabelecimento_id",
-        field_schema=PayloadSchemaType.INTEGER,
-    )
+    _garantir_indice_da_unidade(client)
     log.info("qdrant_collection_criada", collection=COLLECTION_NAME)
 
 

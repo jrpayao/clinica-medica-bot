@@ -63,6 +63,17 @@ def test_nao_recriar_collection_existente():
     mock_client.create_collection.assert_not_called()
 
 
+def test_collection_existente_ganha_o_indice_da_unidade():
+    """Collection antiga (sem índice de estabelecimento_id) recebe o índice na subida."""
+    mock_client = MagicMock()
+    mock_client.collection_exists.return_value = True
+
+    criar_collection_se_nao_existe(mock_client)
+
+    mock_client.create_payload_index.assert_called_once()
+    assert mock_client.create_payload_index.call_args.kwargs["field_name"] == "estabelecimento_id"
+
+
 # ============================================================
 # Health check
 # ============================================================
