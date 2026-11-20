@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   OnInit,
+  computed,
   inject,
   signal,
 } from '@angular/core';
@@ -16,6 +17,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 
 import { ApiService } from '../../core/services/api.service';
+import { AuthAdminService } from '../../core/services/auth-admin.service';
 import { ToastService } from '../../core/services/toast.service';
 
 interface BillingConfig {
@@ -40,6 +42,10 @@ export class BillingConfigComponent implements OnInit {
   private readonly api   = inject(ApiService);
   private readonly toast = inject(ToastService);
   private readonly fb    = inject(FormBuilder);
+  private readonly auth  = inject(AuthAdminService);
+
+  /** Os limites de consumo de IA são da plataforma: o backend só aceita alteração de ADMIN_GLOBAL (403 para o resto). */
+  readonly podeEditar = computed(() => this.auth.usuario()?.role === 'ADMIN_GLOBAL');
 
   readonly salvando = signal(false);
 
@@ -50,6 +56,7 @@ export class BillingConfigComponent implements OnInit {
   });
 
   async ngOnInit(): Promise<void> {
+    if (!this.podeEditar()) this.form.disable();
     try {
       const res = await firstValueFrom(this.api.get<BillingConfig>('/billing/config'));
       this.form.patchValue({
@@ -63,7 +70,7 @@ export class BillingConfigComponent implements OnInit {
   }
 
   async salvar(): Promise<void> {
-    if (this.form.invalid) return;
+    if (!this.podeEditar() || this.form.invalid) return;
     this.salvando.set(true);
     try {
       const raw = this.form.getRawValue();

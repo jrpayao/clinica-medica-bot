@@ -5,7 +5,11 @@
       Limites de Consumo IA
     </mat-card-title>
     <mat-card-subtitle>
-      Valores aplicados em memória — persistem até reinício do servidor.
+      @if (podeEditar()) {
+        Valores aplicados em memória — persistem até reinício do servidor.
+      } @else {
+        Somente leitura: os limites são definidos pela administração da plataforma.
+      }
     </mat-card-subtitle>
   </mat-card-header>
 
@@ -49,6 +53,7 @@
         }
       </mat-form-field>
 
+      @if (podeEditar()) {
       <div class="form-actions">
         <button
           mat-flat-button
@@ -67,6 +72,7 @@
           }
         </button>
       </div>
+      }
 
     </form>
   </mat-card-content>

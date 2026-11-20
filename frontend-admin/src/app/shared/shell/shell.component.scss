@@ -140,6 +140,16 @@
   flex-direction: column;
   height: 100%;
 
+  &__aviso {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    font-size: 13px;
+    background: #fef3c7;
+    color: #92400e;
+  }
+
   &__toolbar {
     position: sticky;
     top: 0;

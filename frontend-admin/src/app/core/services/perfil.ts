@@ -8,8 +8,22 @@ const ROTULOS: Record<string, string> = {
   MEDICO: 'Profissional',
 };
 
-/** Rotas do painel liberadas para perfis operacionais. Perfil ausente daqui não é restringido pelo guard. */
+/** Telas de unidade comuns a quem administra uma clínica (ADMIN_ESTABELECIMENTO e ADMIN_GLOBAL dentro dela). */
+const ROTAS_DA_UNIDADE = [
+  '/dashboard', '/recepcao', '/fila-espera', '/relatorios', '/usuarios', '/agenda', '/atendimentos', '/clientes',
+  '/profissionais', '/especialidades', '/convenios', '/catalogo', '/vocabulario', '/receituario', '/billing',
+  '/documentos',
+] as const;
+
+/**
+ * Rotas do painel liberadas por perfil (primeiro segmento da URL). Perfil ausente daqui não acessa nada:
+ * o menu já esconde o resto, e esta lista impede abrir a tela digitando a URL.
+ */
 const ROTAS_POR_PERFIL: Record<string, readonly string[]> = {
+  ADMIN_GLOBAL: [
+    ...ROTAS_DA_UNIDADE, '/platform-dashboard', '/estabelecimentos', '/licencas', '/auditoria',
+  ],
+  ADMIN_ESTABELECIMENTO: [...ROTAS_DA_UNIDADE, '/minha-licenca'],
   RECEPCIONISTA: ['/recepcao', '/fila-espera', '/agenda', '/atendimentos', '/clientes', '/profissionais'],
   MEDICO: ['/meu-dia', '/atender', '/agenda', '/meus-pacientes'],
 };
@@ -31,12 +45,18 @@ function segmentoPrincipal(url: string): string {
 
 export function rotaPermitida(role: string | null | undefined, url: string): boolean {
   const liberadas = role ? ROTAS_POR_PERFIL[role] : undefined;
-  if (!liberadas) return true;
+  if (!liberadas) return false;
   return liberadas.includes(segmentoPrincipal(url));
 }
 
 export function rotaInicial(role: string | null | undefined): string {
   return (role && ROTA_INICIAL[role]) || '/dashboard';
+}
+
+/** Rota de entrada do modo atual: ADMIN_GLOBAL sem unidade ativa usa o painel da plataforma. */
+export function rotaInicialDoModo(role: string | null | undefined, estabelecimentoAtivoId: number | null): string {
+  if (role === 'ADMIN_GLOBAL' && estabelecimentoAtivoId === null) return '/platform-dashboard';
+  return rotaInicial(role);
 }
 
 export function perfilSomenteLeituraDeCadastros(role: string | null | undefined): boolean {

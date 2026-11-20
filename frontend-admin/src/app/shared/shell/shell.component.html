@@ -139,6 +139,13 @@
       }
     </mat-toolbar>
 
+    @if (auth.semConexao()) {
+      <div class="main__aviso" role="status">
+        <mat-icon>cloud_off</mat-icon>
+        Sem conexão com o servidor. Sua sessão continua ativa; as telas voltam a atualizar quando a conexão voltar.
+      </div>
+    }
+
     <!-- Área de conteúdo -->
     <div class="main__content">
       <router-outlet />

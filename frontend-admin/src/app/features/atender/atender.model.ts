@@ -115,3 +115,17 @@ export function idade(nascimento: string | null, hoje: Date = new Date()): numbe
   const fezAniversario = hoje.getMonth() + 1 > mes || (hoje.getMonth() + 1 === mes && hoje.getDate() >= dia);
   return hoje.getFullYear() - ano - (fezAniversario ? 0 : 1);
 }
+
+/**
+ * A sala de vídeo só é embutida na tela se pertencer ao servidor Jitsi configurado: o endereço vem da API
+ * e é tratado como confiável pelo Angular (bypassSecurityTrust), então a origem precisa ser conferida antes.
+ * Exige https e a mesma origem (esquema, host e porta) — "meet.jit.si.evil.com" e "meet.jit.si@evil.com" não passam.
+ */
+export function salaUrlConfiavel(url: string, origensPermitidas: readonly string[]): boolean {
+  try {
+    const alvo = new URL(url);
+    return alvo.protocol === 'https:' && origensPermitidas.some((o) => new URL(o).origin === alvo.origin);
+  } catch {
+    return false;
+  }
+}

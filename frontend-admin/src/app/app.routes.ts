@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
 import { perfilGuard } from './core/guards/perfil.guard';
+import { alteracoesPendentesGuard } from './core/guards/alteracoes-pendentes.guard';
 
 export const routes: Routes = [
   {
@@ -49,6 +50,7 @@ export const routes: Routes = [
       },
       {
         path: 'atender/:id',
+        canDeactivate: [alteracoesPendentesGuard],
         loadComponent: () =>
           import('./features/atender/atender.component').then((m) => m.AtenderComponent),
       },

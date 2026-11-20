@@ -11,6 +11,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 
 import { ApiService } from '../../core/services/api.service';
+import { iniciarAberturaDePdf } from '../../core/utils/pdf-popup';
 import { ToastService } from '../../core/services/toast.service';
 import { EmptyStateComponent } from '../../shared/components/empty-state/empty-state.component';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
@@ -84,7 +85,7 @@ export class ReceituarioComponent implements OnInit {
     formulario.append('arquivo', arquivo);
     this.enviando.set(true);
     try {
-      await this.aplicar(await firstValueFrom(this.api.post<PapelTimbrado>(`${BASE}/logo`, formulario)));
+      await this.aplicar(await firstValueFrom(this.api.post<PapelTimbrado>(`${BASE}/logo`, formulario)), true);
       this.toast.sucesso('Logo atualizado. Ele já vale para as próximas receitas e atestados.');
     } catch (e: unknown) {
       this.erroArquivo.set((e as { error?: { detail?: string } })?.error?.detail ?? 'Não foi possível enviar a imagem.');
@@ -97,7 +98,7 @@ export class ReceituarioComponent implements OnInit {
     this.enviando.set(true);
     try {
       await firstValueFrom(this.api.delete(`${BASE}/logo`));
-      await this.aplicar({ ...this.config()!, tem_logo: false });
+      await this.aplicar({ ...this.config()!, tem_logo: false }, true);
       this.toast.sucesso('Logo removido.');
     } catch {
       this.toast.erro('Não foi possível remover o logo.');
@@ -124,20 +125,26 @@ export class ReceituarioComponent implements OnInit {
 
   /** Abre uma receita de exemplo com o que está salvo (alterações pendentes são salvas antes). */
   async verExemplo(): Promise<void> {
-    if (this.alterado()) await this.salvar();
+    // a janela abre já, no clique: depois de salvar/baixar o navegador bloquearia o popup
+    const abertura = iniciarAberturaDePdf();
     try {
-      const url = URL.createObjectURL(await firstValueFrom(this.api.getBlob(`${BASE}/exemplo.pdf`)));
-      window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      if (this.alterado()) await this.salvar();
+      await abertura.concluir(() => firstValueFrom(this.api.getBlob(`${BASE}/exemplo.pdf`)), 'exemplo-receita.pdf');
     } catch {
       this.toast.erro('Não foi possível gerar o exemplo.');
     }
   }
 
-  private async aplicar(config: PapelTimbrado): Promise<void> {
+  /**
+   * Aplica a configuração vinda do servidor. Ao trocar só o logo (`preservarEdicao`), o que o usuário já
+   * digitou no rodapé e na marca-d'água, e ainda não salvou, é mantido.
+   */
+  private async aplicar(config: PapelTimbrado, preservarEdicao = false): Promise<void> {
     this.config.set(config);
-    this.marcaDagua.set(config.marca_dagua);
-    this.rodape.set(config.rodape ?? '');
+    if (!preservarEdicao) {
+      this.marcaDagua.set(config.marca_dagua);
+      this.rodape.set(config.rodape ?? '');
+    }
     this.liberarLogo();
     if (!config.tem_logo) return;
     try {

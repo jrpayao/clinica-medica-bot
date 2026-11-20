@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DocumentoEmitido, TeleconsultaProfissional, erroDaReceita, erroDoAtestado, idade, itensValidos,
+  DocumentoEmitido, TeleconsultaProfissional, erroDaReceita, erroDoAtestado, idade, itensValidos, salaUrlConfiavel,
   podeEmitirDocumento, podeRegistrar, resumoDoDocumento, situacaoDoPaciente,
 } from './atender.model';
 
@@ -84,5 +84,33 @@ describe('idade', () => {
   it('sem data não inventa idade', () => {
     expect(idade(null, hoje)).toBeNull();
     expect(idade('data', hoje)).toBeNull();
+  });
+});
+
+describe('salaUrlConfiavel', () => {
+  const origens = ['https://meet.jit.si', 'https://localhost:8443'];
+
+  it('aceita sala no servidor Jitsi configurado', () => {
+    expect(salaUrlConfiavel('https://meet.jit.si/medbot-x?jwt=abc#config.x=1', origens)).toBe(true);
+    expect(salaUrlConfiavel('https://localhost:8443/medbot-y', origens)).toBe(true);
+  });
+
+  it.each([
+    'https://evil.example/medbot-x',
+    'https://meet.jit.si.evil.example/x',
+    'https://meet.jit.si@evil.example/x',
+    'http://meet.jit.si/x',
+    'https://localhost:9999/x',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '//evil.example/x',
+    '/relativa',
+    '',
+  ])('recusa %s', (url) => {
+    expect(salaUrlConfiavel(url, origens)).toBe(false);
+  });
+
+  it('sem origem configurada, recusa tudo', () => {
+    expect(salaUrlConfiavel('https://meet.jit.si/x', [])).toBe(false);
   });
 });

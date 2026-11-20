@@ -27,7 +27,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { AuthAdminService } from '../../core/services/auth-admin.service';
 import { DashboardService } from '../../core/services/dashboard.service';
 import { VocabularioService } from '../../core/services/vocabulario.service';
-import { rotuloPerfil } from '../../core/services/perfil';
+import { rotaInicialDoModo, rotuloPerfil } from '../../core/services/perfil';
 
 interface NavItem {
   path: string;
@@ -210,7 +210,16 @@ export class ShellComponent implements OnInit {
 
     this.filtroEstCtrl.valueChanges.subscribe((id) => {
       this.auth.selecionarFiltroGlobal(id);
+      // só dashboard e agenda reagem à unidade ativa: as demais telas manteriam os dados da anterior
+      void this.irParaInicioDoModo();
     });
+  }
+
+  /** Recarrega a tela inicial do modo atual, descartando qualquer tela que ainda mostre dados da unidade anterior. */
+  private async irParaInicioDoModo(): Promise<void> {
+    const destino = rotaInicialDoModo(this.auth.usuario()?.role, this.auth.estabelecimentoAtivoId());
+    await this.router.navigateByUrl('/', { skipLocationChange: true });
+    await this.router.navigate([destino]);
   }
 
   toggleSidebar(): void {
@@ -222,6 +231,7 @@ export class ShellComponent implements OnInit {
       await this.auth.voltarModoGlobal();
       // Sincronizar o FormControl com o estado limpo — evita desync filtroEstCtrl vs _estabelecimentoFiltroId
       this.filtroEstCtrl.setValue(null, { emitEvent: false });
+      await this.irParaInicioDoModo();
     } catch {
       this.router.navigate(['/selecionar-estabelecimento']);
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rotaInicial, rotaPermitida, rotuloPerfil } from './perfil';
+import { rotaInicial, rotaInicialDoModo, rotaPermitida, rotuloPerfil } from './perfil';
 
 describe('rotuloPerfil', () => {
   it.each([
@@ -35,11 +35,53 @@ describe('rotaPermitida — RECEPCIONISTA', () => {
   });
 });
 
-describe('rotaPermitida — administradores', () => {
-  it('não restringe ADMIN_GLOBAL nem ADMIN_ESTABELECIMENTO', () => {
-    expect(rotaPermitida('ADMIN_GLOBAL', '/auditoria')).toBe(true);
-    expect(rotaPermitida('ADMIN_ESTABELECIMENTO', '/billing')).toBe(true);
-    expect(rotaPermitida('ADMIN_ESTABELECIMENTO', '/recepcao')).toBe(true);
+describe('rotaPermitida — ADMIN_ESTABELECIMENTO', () => {
+  it.each([
+    '/dashboard', '/recepcao', '/fila-espera', '/relatorios', '/usuarios', '/agenda', '/atendimentos', '/clientes',
+    '/profissionais', '/especialidades', '/convenios', '/catalogo', '/vocabulario', '/receituario', '/billing',
+    '/billing/config', '/documentos', '/minha-licenca',
+  ])('acessa %s', (rota) => expect(rotaPermitida('ADMIN_ESTABELECIMENTO', rota)).toBe(true));
+
+  it.each(['/estabelecimentos', '/licencas', '/auditoria', '/platform-dashboard', '/meu-dia', '/atender/3', '/meus-pacientes'])(
+    'não acessa %s pela URL',
+    (rota) => expect(rotaPermitida('ADMIN_ESTABELECIMENTO', rota)).toBe(false),
+  );
+});
+
+describe('rotaPermitida — ADMIN_GLOBAL', () => {
+  it.each([
+    '/platform-dashboard', '/estabelecimentos', '/licencas', '/usuarios', '/billing', '/auditoria', '/dashboard',
+    '/agenda', '/clientes', '/convenios', '/receituario',
+  ])('acessa %s', (rota) => expect(rotaPermitida('ADMIN_GLOBAL', rota)).toBe(true));
+
+  it.each(['/meu-dia', '/atender/3', '/meus-pacientes'])('não acessa a tela de profissional %s', (rota) =>
+    expect(rotaPermitida('ADMIN_GLOBAL', rota)).toBe(false),
+  );
+});
+
+describe('rotaPermitida — sem perfil reconhecido', () => {
+  it.each([undefined, null, '', 'ADMIN', 'OUTRO'])('nega tudo para %s', (role) => {
+    expect(rotaPermitida(role, '/dashboard')).toBe(false);
+    expect(rotaPermitida(role, '/estabelecimentos')).toBe(false);
+  });
+
+  it('rota desconhecida é negada mesmo para administradores', () => {
+    expect(rotaPermitida('ADMIN_GLOBAL', '/qualquer-coisa')).toBe(false);
+  });
+});
+
+describe('rotaInicialDoModo', () => {
+  it('ADMIN_GLOBAL sem unidade ativa volta ao painel da plataforma', () => {
+    expect(rotaInicialDoModo('ADMIN_GLOBAL', null)).toBe('/platform-dashboard');
+  });
+
+  it('ADMIN_GLOBAL dentro de uma unidade volta ao dashboard da unidade', () => {
+    expect(rotaInicialDoModo('ADMIN_GLOBAL', 5)).toBe('/dashboard');
+  });
+
+  it('os demais perfis seguem a rota inicial do perfil', () => {
+    expect(rotaInicialDoModo('MEDICO', 5)).toBe('/meu-dia');
+    expect(rotaInicialDoModo('RECEPCIONISTA', 5)).toBe('/recepcao');
   });
 });
 

@@ -1,4 +1,4 @@
-<app-page-header [titulo]="titulo" [subtitulo]="(modo === 'profissional' ? 'Seus atendimentos de hoje, ' : 'Fila de hoje, ') + (hoje | date:'EEEE, dd/MM')">
+<app-page-header [titulo]="titulo" [subtitulo]="(modo === 'profissional' ? 'Seus atendimentos de hoje, ' : 'Fila de hoje, ') + (hoje() | date:'EEEE, dd/MM')">
   <button mat-stroked-button routerLink="/agenda">
     <mat-icon>calendar_month</mat-icon>
     Agenda
@@ -17,6 +17,13 @@
     title="Não foi possível carregar a fila"
     description="Verifique a conexão e toque em Atualizar." />
 } @else {
+
+  @if (atualizacaoFalhou()) {
+    <div class="aviso-desatualizado" role="status">
+      <mat-icon>cloud_off</mat-icon>
+      <span>Não foi possível atualizar a fila. Os dados abaixo podem estar desatualizados.</span>
+    </div>
+  }
 
   @if (resumo().urgentes > 0) {
     <div class="alerta-urgencia" role="alert">

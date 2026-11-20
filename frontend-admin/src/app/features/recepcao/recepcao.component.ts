@@ -47,10 +47,13 @@ export class RecepcaoComponent implements OnInit {
   private readonly base = this.modo === 'profissional' ? '/profissional' : '/recepcao';
   readonly titulo = this.modo === 'profissional' ? 'Meu dia' : 'Recepção';
 
-  readonly hoje = new Date();
+  /** Dia exibido: recalculado a cada carga, para a tela aberta na virada do dia não ficar presa no dia anterior. */
+  readonly hoje = signal(new Date());
   readonly painel = signal<PainelRecepcao | null>(null);
   readonly carregando = signal(true);
   readonly falhou = signal(false);
+  /** A última atualização automática falhou; a fila exibida pode estar desatualizada. */
+  readonly atualizacaoFalhou = signal(false);
   readonly filtro = signal<FiltroEtapa>('todos');
   /** Atendimento com alteração de status em andamento (bloqueia os botões da linha). */
   readonly salvandoId = signal<number | null>(null);
@@ -89,15 +92,18 @@ export class RecepcaoComponent implements OnInit {
 
   async carregar(silencioso = false): Promise<void> {
     if (!silencioso) this.carregando.set(true);
+    this.hoje.set(new Date());
     try {
       const dados = await firstValueFrom(
-        this.api.get<PainelRecepcao>(`${this.base}/painel?data=${localDateString(this.hoje)}`),
+        this.api.get<PainelRecepcao>(`${this.base}/painel?data=${localDateString(this.hoje())}`),
       );
       this.painel.set(dados);
       this.falhou.set(false);
+      this.atualizacaoFalhou.set(false);
     } catch {
-      // atualização automática que falha não apaga a fila já exibida
-      if (!silencioso) this.falhou.set(true);
+      // atualização automática que falha não apaga a fila já exibida, mas avisa que pode estar desatualizada
+      if (silencioso) this.atualizacaoFalhou.set(true);
+      else this.falhou.set(true);
     } finally {
       this.carregando.set(false);
     }

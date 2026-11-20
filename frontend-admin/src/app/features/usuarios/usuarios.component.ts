@@ -17,9 +17,12 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCardModule } from '@angular/material/card';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { AuthAdminService } from '../../core/services/auth-admin.service';
+import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 
 interface UsuarioInterno {
   id: number;
@@ -48,6 +51,7 @@ import { rotuloPerfil } from '../../core/services/perfil';
     MatSelectModule,
     MatTooltipModule,
     MatCardModule,
+    MatDialogModule,
   ],
   templateUrl: './usuarios.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,6 +59,8 @@ import { rotuloPerfil } from '../../core/services/perfil';
 export class UsuariosComponent implements OnInit {
   private readonly api = inject(ApiService);
   readonly auth = inject(AuthAdminService);
+  private readonly toast = inject(ToastService);
+  private readonly dialog = inject(MatDialog);
 
   readonly usuarios = signal<UsuarioInterno[]>([]);
   readonly loading = signal(false);
@@ -97,6 +103,8 @@ export class UsuariosComponent implements OnInit {
     try {
       const data = await firstValueFrom(this.api.get<UsuarioInterno[]>('/admin/usuarios'));
       this.usuarios.set(data);
+    } catch {
+      this.toast.erro('Não foi possível carregar os usuários. Tente de novo.');
     } finally {
       this.loading.set(false);
     }
@@ -135,13 +143,34 @@ export class UsuariosComponent implements OnInit {
     }
   }
 
+  /** Desativar derruba o acesso da pessoa: pede confirmação antes. */
   async desativar(id: number): Promise<void> {
-    await firstValueFrom(this.api.patch(`/admin/usuarios/${id}`, { ativo: false }));
-    await this._carregar();
+    const usuario = this.usuarios().find((u) => u.id === id);
+    const ref = this.dialog.open(ConfirmDialogComponent, {
+      data: {
+        titulo: 'Desativar usuário',
+        mensagem: `Deseja desativar${usuario ? ` "${usuario.nome}"` : ' este usuário'}? O acesso ao painel será encerrado.`,
+        confirmLabel: 'Desativar',
+        confirmColor: 'warn',
+      },
+    });
+    if (!(await firstValueFrom(ref.afterClosed()))) return;
+    await this._alterarAtivo(id, false, 'Usuário desativado.', 'Não foi possível desativar o usuário.');
   }
 
   async reativar(id: number): Promise<void> {
-    await firstValueFrom(this.api.patch(`/admin/usuarios/${id}`, { ativo: true }));
+    await this._alterarAtivo(id, true, 'Usuário reativado.', 'Não foi possível reativar o usuário.');
+  }
+
+  private async _alterarAtivo(id: number, ativo: boolean, sucesso: string, falha: string): Promise<void> {
+    try {
+      await firstValueFrom(this.api.patch(`/admin/usuarios/${id}`, { ativo }));
+      this.toast.sucesso(sucesso);
+    } catch (e: unknown) {
+      const detalhe = (e as { error?: { detail?: unknown } })?.error?.detail;
+      this.toast.erro(typeof detalhe === 'string' ? detalhe : falha);
+      return;
+    }
     await this._carregar();
   }
 }

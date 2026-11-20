@@ -1,5 +1,5 @@
 import {
-  ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal,
+  ChangeDetectionStrategy, Component, DestroyRef, HostListener, OnInit, computed, inject, signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
@@ -13,6 +13,9 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
+import { environment } from '../../environments/environment';
+import { ComAlteracoesPendentes } from '../../core/guards/alteracoes-pendentes.guard';
+import { iniciarAberturaDePdf } from '../../core/utils/pdf-popup';
 import { ApiService } from '../../core/services/api.service';
 import { ToastService } from '../../core/services/toast.service';
 import { VocabularioService } from '../../core/services/vocabulario.service';
@@ -20,7 +23,7 @@ import { EmptyStateComponent } from '../../shared/components/empty-state/empty-s
 import { ROTULO_STATUS, rotuloDaAcao } from '../recepcao/recepcao.model';
 import {
   DocumentoEmitido, ItemReceita, ROTULO_SITUACAO_PACIENTE, SalaAtendimento, erroDaReceita, erroDoAtestado,
-  idade, itensValidos, podeEmitirDocumento, podeRegistrar, resumoDoDocumento, situacaoDoPaciente,
+  idade, itensValidos, podeEmitirDocumento, podeRegistrar, resumoDoDocumento, salaUrlConfiavel, situacaoDoPaciente,
 } from './atender.model';
 
 const ATUALIZACAO_MS = 5_000;
@@ -41,7 +44,7 @@ type Formulario = 'receita' | 'atestado' | null;
   styleUrl: './atender.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AtenderComponent implements OnInit {
+export class AtenderComponent implements OnInit, ComAlteracoesPendentes {
   readonly vocab = inject(VocabularioService);
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
@@ -95,12 +98,39 @@ export class AtenderComponent implements OnInit {
 
   ngOnInit(): void {
     void this.carregar(true);
-    const timer = setInterval(() => void this.carregar(false), ATUALIZACAO_MS);
+    // aba escondida não consulta o servidor; ao voltar, atualiza na hora
+    const timer = setInterval(() => {
+      if (!document.hidden) void this.carregar(false);
+    }, ATUALIZACAO_MS);
+    const aoMostrar = () => { if (!document.hidden) void this.carregar(false); };
+    document.addEventListener('visibilitychange', aoMostrar);
     this.destroyRef.onDestroy(() => {
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', aoMostrar);
       if (this.temporizadorRegistro) clearTimeout(this.temporizadorRegistro);
       if (this.estadoRegistro() === 'pendente') void this.salvarRegistro();
     });
+  }
+
+  /** Há texto do prontuário que ainda não chegou ao servidor (digitado e aguardando, ou com envio que falhou). */
+  temAlteracoesPendentes(): boolean {
+    const estado = this.estadoRegistro();
+    return estado === 'pendente' || estado === 'erro';
+  }
+
+  /** Envia agora o que estiver pendente; true se o servidor confirmou. */
+  async salvarPendencias(): Promise<boolean> {
+    if (!this.temAlteracoesPendentes()) return true;
+    await this.salvarRegistro();
+    return !this.temAlteracoesPendentes();
+  }
+
+  /** Fechar ou recarregar a aba dentro dos 1,5 s do salvamento adiado: tenta enviar e avisa o navegador. */
+  @HostListener('window:beforeunload', ['$event'])
+  aoFecharAAba(evento: BeforeUnloadEvent): void {
+    if (!this.temAlteracoesPendentes()) return;
+    void this.salvarRegistro();
+    evento.preventDefault();
   }
 
   /** Carrega a tela. Nas atualizações periódicas, o texto que o profissional está digitando não é trocado. */
@@ -143,6 +173,10 @@ export class AtenderComponent implements OnInit {
   abrirVideo(): void {
     const url = this.sala()?.teleconsulta?.sala_url;
     if (!url) return;
+    if (!salaUrlConfiavel(url, environment.jitsiOrigens)) {
+      this.toast.erro('O endereço da sala de vídeo não pertence ao servidor configurado. Atualize a tela ou fale com o suporte.');
+      return;
+    }
     this.videoUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(url));
     this.videoAberto.set(true);
   }
@@ -154,7 +188,7 @@ export class AtenderComponent implements OnInit {
 
   abrirVideoEmNovaAba(): void {
     const url = this.sala()?.teleconsulta?.sala_url;
-    if (url) window.open(url, '_blank', 'noopener');
+    if (url && salaUrlConfiavel(url, environment.jitsiOrigens)) window.open(url, '_blank', 'noopener');
   }
 
   async copiarLink(): Promise<void> {
@@ -233,14 +267,17 @@ export class AtenderComponent implements OnInit {
     const corpo = tipo === 'receita'
       ? { tipo: 'RECEITA', conteudo: { itens: itensValidos(this.itens()), observacoes: this.observacoesReceita().trim() || null } }
       : { tipo: 'ATESTADO', conteudo: { dias: this.dias(), cid: this.cid().trim() || null } };
+    // a janela do PDF abre já, no clique: depois de esperar a rede o navegador bloquearia o popup
+    const abertura = iniciarAberturaDePdf();
     this.emitindo.set(true);
     try {
       const doc = await firstValueFrom(this.api.post<DocumentoEmitido>(`${this.base}/documentos`, corpo));
       this.formulario.set(null);
       await this.carregar(false);
       this.toast.sucesso(tipo === 'receita' ? 'Receita emitida.' : 'Atestado emitido.');
-      await this.abrirPdf(doc.id);
+      await this.baixarPdf(abertura, doc.id);
     } catch (e: unknown) {
+      abertura.cancelar();
       this.erroFormulario.set((e as { error?: { detail?: string } })?.error?.detail ?? 'Não foi possível emitir o documento.');
     } finally {
       this.emitindo.set(false);
@@ -249,11 +286,15 @@ export class AtenderComponent implements OnInit {
 
   /** O PDF exige o token de acesso, então é baixado pela aplicação e aberto como arquivo local. */
   async abrirPdf(documentoId: number): Promise<void> {
+    await this.baixarPdf(iniciarAberturaDePdf(), documentoId);
+  }
+
+  private async baixarPdf(abertura: ReturnType<typeof iniciarAberturaDePdf>, documentoId: number): Promise<void> {
     try {
-      const arquivo = await firstValueFrom(this.api.getBlob(`${this.base}/documentos/${documentoId}.pdf`));
-      const url = URL.createObjectURL(arquivo);
-      window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await abertura.concluir(
+        () => firstValueFrom(this.api.getBlob(`${this.base}/documentos/${documentoId}.pdf`)),
+        `documento-${documentoId}.pdf`,
+      );
     } catch {
       this.toast.erro('Não foi possível abrir o PDF.');
     }
