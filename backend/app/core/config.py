@@ -60,6 +60,9 @@ class Settings(BaseSettings):
 
     # Fuso de operação das unidades (slots guardam data/hora locais)
     app_timezone: str = "America/Sao_Paulo"
+    # Faixa (hora local da unidade) em que o lembrete D-1 pode sair: [inicio, fim)
+    lembrete_d1_hora_inicio: int = 9
+    lembrete_d1_hora_fim: int = 20
     monthly_limit_usd: float = 200.00
     alert_threshold_pct: int = 80
 

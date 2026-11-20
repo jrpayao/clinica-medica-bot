@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.config import settings
 from app.core.tempo import fuso_valido
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.estabelecimento import EstabelecimentoSaude
@@ -31,6 +32,7 @@ log = structlog.get_logger(__name__)
 # Cancelada, realizada, falta etc. não recebem lembrete; agendada e confirmada, sim
 STATUS_COM_LEMBRETE = (AtendimentoStatus.AGENDADA, AtendimentoStatus.CONFIRMADA)
 JANELA_H2 = timedelta(hours=2)
+H2_HORA_INICIO, H2_HORA_FIM = 7, 22  # o H-2 não sai de madrugada (o D-1 já avisou)
 _MARCADOR = {"D-1": "lembrete_d1_enviado_em", "H-2": "lembrete_h2_enviado_em"}
 
 
@@ -70,10 +72,12 @@ async def _candidatos(
         agora = agora_utc.astimezone(ZoneInfo(fuso_valido(fuso))).replace(tzinfo=None)
         slot = atendimento.slot
         if tipo == "D-1":
-            na_janela = slot.data == agora.date() + timedelta(days=1)
+            # Só na faixa diurna da unidade; a primeira rodada dentro dela envia o que ficou pendente
+            na_faixa = settings.lembrete_d1_hora_inicio <= agora.hour < settings.lembrete_d1_hora_fim
+            na_janela = na_faixa and slot.data == agora.date() + timedelta(days=1)
         else:
             inicio = datetime.combine(slot.data, slot.hora_inicio)
-            na_janela = agora < inicio <= agora + JANELA_H2
+            na_janela = H2_HORA_INICIO <= agora.hour < H2_HORA_FIM and agora < inicio <= agora + JANELA_H2
         if na_janela:
             escolhidos.append(atendimento)
     return escolhidos
@@ -128,9 +132,12 @@ async def processar_lembretes(
             continue
         await db.commit()
         instancia = await instancia_da_unidade(db, atendimento.estabelecimento_id)
-        if await enviar(atendimento, tipo=tipo, instancia=instancia):
-            enviados += 1
-            continue
+        try:
+            if await enviar(atendimento, tipo=tipo, instancia=instancia):
+                enviados += 1
+                continue
+        except Exception as erro:  # um envio com defeito não derruba o lote
+            log.error("lembrete_falhou", atendimento_id=atendimento.id, tipo=tipo, erro=type(erro).__name__)
         await _definir_marcador(db, atendimento, tipo, None)
         await db.commit()
     return {"enviados": enviados}

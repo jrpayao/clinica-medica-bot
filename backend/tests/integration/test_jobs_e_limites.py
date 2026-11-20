@@ -117,8 +117,8 @@ async def test_fila_e_agendamentos_das_2330_locais_entram_no_relatorio_do_dia_lo
 
 
 async def test_d1_usa_o_fuso_da_unidade(db_session):
-    # 02:00 UTC de 10/06 = 23:00 de 09/06 em Brasília (amanhã local = 10/06); 14:00 de 10/06 em Auckland
-    agora = datetime(2026, 6, 10, 2, 0, tzinfo=UTC)
+    # 13:00 UTC de 09/06 = 10:00 em Brasília (amanhã local = 10/06) e 01:00 de 10/06 em Auckland (fora da faixa)
+    agora = datetime(2026, 6, 9, 13, 0, tzinfo=UTC)
     _, _, _, _, _, brasilia = await _cenario(db_session, date(2026, 6, 10), time(9, 0))
     _, _, _, _, _, auckland = await _cenario(
         db_session, date(2026, 6, 10), time(9, 0), timezone="Pacific/Auckland"
@@ -128,6 +128,32 @@ async def test_d1_usa_o_fuso_da_unidade(db_session):
     await nas_unidades_do_teste(lembretes.processar_lembretes, db_session, "D-1", agora_utc=agora, enviar=envios)
 
     assert envios.ids == [brasilia.id]
+
+
+async def test_d1_nao_sai_de_madrugada_e_sai_na_primeira_rodada_da_faixa(db_session):
+    est, _, prof, _, _, tarde = await _cenario(db_session, date(2026, 6, 10), time(15, 0))
+    cedo = await criar_atendimento(
+        db_session, await criar_slot(db_session, est, prof, data=date(2026, 6, 10), hora=time(8, 0)),
+        await criar_cliente(db_session, est), prof,
+    )
+    envios = Envios()
+
+    for hora_utc, minuto in ((3, 30), (11, 59)):  # 00:30 e 08:59 em Brasília: fora da faixa 09h-20h
+        await lembretes.processar_lembretes(
+            db_session, "D-1", agora_utc=datetime(2026, 6, 9, hora_utc, minuto, tzinfo=UTC),
+            enviar=envios, estabelecimento_id=est.id,
+        )
+    assert envios.ids == []
+
+    await lembretes.processar_lembretes(  # 09:10 em Brasília
+        db_session, "D-1", agora_utc=datetime(2026, 6, 9, 12, 10, tzinfo=UTC), enviar=envios, estabelecimento_id=est.id
+    )
+    assert sorted(envios.ids) == sorted([tarde.id, cedo.id])  # inclusive a consulta das 08:00 de amanhã
+
+    await lembretes.processar_lembretes(  # 20:00: depois da faixa não sai nada novo
+        db_session, "D-1", agora_utc=datetime(2026, 6, 9, 23, 0, tzinfo=UTC), enviar=envios, estabelecimento_id=est.id
+    )
+    assert len(envios.ids) == 2
 
 
 async def test_d1_e_idempotente_e_alcanca_confirmadas(db_session):
@@ -174,14 +200,50 @@ async def test_h2_envia_so_na_janela_local_e_uma_unica_vez(db_session):
     assert fora.lembrete_h2_enviado_em is None and passado.lembrete_h2_enviado_em is None
 
 
-async def test_h2_atravessa_a_meia_noite_local(db_session):
-    agora = datetime(2026, 6, 10, 2, 0, tzinfo=UTC)  # 23:00 de 09/06 em Brasília
-    est, _, _, _, _, atend = await _cenario(db_session, date(2026, 6, 10), time(0, 30))
+async def test_h2_nao_sai_fora_das_07h_22h_locais(db_session):
+    est, _, prof, _, _, madrugada = await _cenario(db_session, date(2026, 6, 10), time(0, 30))
+    cedinho = await criar_atendimento(
+        db_session, await criar_slot(db_session, est, prof, data=date(2026, 6, 10), hora=time(7, 30)),
+        await criar_cliente(db_session, est), prof,
+    )
     envios = Envios()
 
-    await lembretes.processar_lembretes(db_session, "H-2", agora_utc=agora, enviar=envios, estabelecimento_id=est.id)
+    # 23:00 de 09/06 (consulta das 00:30) e 06:30 de 10/06 (consulta das 07:30): fora da faixa, não sai
+    for agora in (datetime(2026, 6, 10, 2, 0, tzinfo=UTC), datetime(2026, 6, 10, 9, 30, tzinfo=UTC)):
+        await lembretes.processar_lembretes(db_session, "H-2", agora_utc=agora, enviar=envios, estabelecimento_id=est.id)
+    assert envios.ids == []
 
-    assert envios.ids == [atend.id]
+    # 07:10: dentro da faixa e a 20 minutos da consulta das 07:30
+    await lembretes.processar_lembretes(
+        db_session, "H-2", agora_utc=datetime(2026, 6, 10, 10, 10, tzinfo=UTC), enviar=envios, estabelecimento_id=est.id
+    )
+    assert envios.ids == [cedinho.id]
+    assert madrugada.lembrete_h2_enviado_em is None
+
+
+async def test_envio_que_levanta_excecao_desfaz_o_marcador_e_segue_o_lote(db_session):
+    agora = datetime(2026, 6, 9, 15, 0, tzinfo=UTC)
+    est, _, prof, _, _, primeiro = await _cenario(db_session, date(2026, 6, 10), time(9, 0))
+    segundo = await criar_atendimento(
+        db_session, await criar_slot(db_session, est, prof, data=date(2026, 6, 10), hora=time(10, 0)),
+        await criar_cliente(db_session, est), prof,
+    )
+    enviados = []
+
+    async def quebra_no_primeiro(atendimento, tipo="D-1", instancia=None):
+        if atendimento.id == primeiro.id:
+            raise RuntimeError("provedor fora do ar")
+        enviados.append(atendimento.id)
+        return True
+
+    resultado = await lembretes.processar_lembretes(
+        db_session, "D-1", agora_utc=agora, enviar=quebra_no_primeiro, estabelecimento_id=est.id
+    )
+
+    assert resultado == {"enviados": 1}
+    assert enviados == [segundo.id]
+    assert primeiro.lembrete_d1_enviado_em is None
+    assert segundo.lembrete_d1_enviado_em is not None
 
 
 async def test_lembrete_que_falha_nos_dois_canais_pode_ser_tentado_de_novo(db_session):
@@ -298,3 +360,58 @@ async def test_limites_de_billing_sao_persistidos_e_lidos_pelo_worker(db_session
         resultado = await billing_alert.avaliar_custo_diario(db_session)
     assert resultado["nivel"] == "warning"  # 52% de $5 com alerta em 50%
     assert "desativar_premium" not in resultado
+
+
+# ---------- quota: fila de espera e reagendamento ----------
+
+
+async def _plano_com_limite(db, monkeypatch, est, limite=1):
+    from app.core.config import PLANO_QUOTAS
+
+    monkeypatch.setitem(PLANO_QUOTAS, "basico", {**PLANO_QUOTAS["basico"], "max_consultas_mes": limite})
+    await _plano(db, est, "basico")
+
+
+async def test_fila_de_espera_respeita_a_quota_mensal(db_session, monkeypatch):
+    from app.models.fila_espera import FilaEsperaStatus
+    from app.models.slot import SlotStatus
+    from app.services.fila_espera_service import responder_oferta_fila
+
+    est, esp, prof, cliente, slot, _ = await _cenario(db_session, date(2026, 6, 10), time(9, 0))  # 1 consulta já no mês
+    oferta = await criar_slot(db_session, est, prof)
+    oferta.status = SlotStatus.RESERVADO
+    entrada = FilaEspera(
+        cliente_id=cliente.id, estabelecimento_id=est.id, especialidade_id=esp.id,
+        status=FilaEsperaStatus.NOTIFICADO, slot_ofertado_id=oferta.id,
+    )
+    db_session.add(entrada)
+    await db_session.flush()
+    await _plano_com_limite(db_session, monkeypatch, est)
+
+    texto, encerrada = await responder_oferta_fila(db_session, entrada.id, "1")
+
+    assert encerrada and "recepção" in texto
+    assert entrada.status == FilaEsperaStatus.CANCELADO
+    await db_session.refresh(oferta)
+    assert oferta.status == SlotStatus.DISPONIVEL  # o horário guardado volta para a agenda
+
+
+async def test_reagendar_no_limite_da_quota_continua_funcionando(db_session, monkeypatch):
+    from app.models.reagendamento import ReagendamentoOferta, ReagendamentoStatus
+    from app.services.reagendamento_service import responder_reagendamento
+
+    est, esp, prof, cliente, slot, original = await _cenario(db_session, date(2026, 6, 10), time(9, 0))
+    original.status = AtendimentoStatus.CANCELADA  # a unidade cancelou: a consulta antiga não conta na quota
+    novo_slot = await criar_slot(db_session, est, prof)
+    reoferta = ReagendamentoOferta(
+        atendimento_id=original.id, cliente_id=cliente.id, estabelecimento_id=est.id,
+        slot_ids=[novo_slot.id], status=ReagendamentoStatus.PENDENTE,
+    )
+    db_session.add(reoferta)
+    await db_session.flush()
+    await _plano_com_limite(db_session, monkeypatch, est)
+
+    texto, _ = await responder_reagendamento(db_session, reoferta.id, "1", avisar=AsyncMock())
+
+    assert "Remarcação confirmada" in texto
+    assert reoferta.status == ReagendamentoStatus.ACEITA

@@ -324,3 +324,15 @@ class LicencaService:
             )
         )
         return result.scalar_one()
+
+
+async def garantir_quota_de_consultas(db, estabelecimento_id: int) -> None:
+    """Aplica a quota mensal de consultas do plano da unidade (levanta QuotaConsultasExcedidaError).
+
+    Unidade sem licença não é barrada aqui: a validade da licença é exigida nas rotas.
+    """
+    plano = (
+        await db.execute(select(Licenca.plano).where(Licenca.estabelecimento_id == estabelecimento_id))
+    ).scalar_one_or_none()
+    if plano is not None:
+        await LicencaService(db).verificar_quota_consultas_mes(estabelecimento_id, plano)

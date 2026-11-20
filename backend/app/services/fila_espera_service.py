@@ -21,6 +21,7 @@ from app.models.profissional import Profissional
 from app.models.slot import Slot, SlotStatus
 from app.services.agenda_service import AgendaService
 from app.services.mensageria import enviar_whatsapp, instancia_da_unidade, mascarar_telefone, registrar_pendencia
+from app.services.licenca_service import QuotaConsultasExcedidaError, garantir_quota_de_consultas
 from app.services.slot_reserva import tomar_slot
 
 log = structlog.get_logger(__name__)
@@ -318,6 +319,18 @@ async def responder_oferta_fila(db: AsyncSession, fila_id: int, mensagem: str) -
     opcao = mensagem.strip().lower().strip(".! ")
     if opcao in ("1", "sim", "confirmar", "confirmo"):
         slot = (await db.execute(select(Slot).where(Slot.id == entrada.slot_ofertado_id))).scalar_one_or_none()
+        # Quota mensal do plano: sem ela o horário guardado volta para a agenda e a espera termina
+        try:
+            await garantir_quota_de_consultas(db, entrada.estabelecimento_id)
+        except QuotaConsultasExcedidaError:
+            await _liberar_slot(db, entrada.slot_ofertado_id)
+            entrada.status = FilaEsperaStatus.CANCELADO
+            await db.flush()
+            return (
+                "No momento não conseguimos concluir este agendamento automaticamente. "
+                "Fale com a recepção para marcar a consulta.",
+                True,
+            )
         # O horário guardado só vira agendamento se ainda estiver RESERVADO; a troca é atômica
         if slot is None or not await tomar_slot(db, slot.id, de=SlotStatus.RESERVADO):
             entrada.status = FilaEsperaStatus.AGUARDANDO

@@ -155,14 +155,9 @@ class AgendaService:
         Levanta QuotaConsultasExcedidaError. Unidade sem licença não é barrada aqui: a validade da
         licença é exigida nas rotas e a quota só existe para quem tem plano.
         """
-        from app.models.licenca import Licenca
-        from app.services.licenca_service import LicencaService
+        from app.services.licenca_service import garantir_quota_de_consultas
 
-        plano = (
-            await self.db.execute(select(Licenca.plano).where(Licenca.estabelecimento_id == estabelecimento_id))
-        ).scalar_one_or_none()
-        if plano is not None:
-            await LicencaService(self.db).verificar_quota_consultas_mes(estabelecimento_id, plano)
+        await garantir_quota_de_consultas(self.db, estabelecimento_id)
 
     async def _garantir_referencias_da_unidade(
         self, dados: AtendimentoCreate, slot: Slot, estabelecimento_id: int

@@ -231,6 +231,8 @@ async def responder_reagendamento(
     especialidade_id = (
         await db.execute(select(Profissional.especialidade_id).where(Profissional.id == slot.profissional_id))
     ).scalar_one()
+    # Quota mensal: sem checagem aqui de propósito. O reagendamento é líquido zero — o atendimento
+    # original já foi cancelado (e cancelado não conta na quota) quando a oferta foi criada.
     novo = Atendimento(
         slot_id=slot.id,
         cliente_id=original.cliente_id,
