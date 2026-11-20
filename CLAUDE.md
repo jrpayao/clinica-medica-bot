@@ -73,7 +73,7 @@ Resumo das regras criticas (detalhes completos no arquivo):
 
 ## DASHBOARD DE FEATURES — Ver `TASK.md`
 
-**Progresso geral:** `[●●●●●●●●●●]` 97% — 139 de 143 tasks concluidas (pendente: G9 Deploy)
+**Progresso geral:** `[●●●●●●●●●●]` 97% — 150 de 154 tasks concluidas (pendente: G9 Deploy)
 
 | Grupo | Status |
 |---|---|
@@ -108,6 +108,7 @@ Resumo das regras criticas (detalhes completos no arquivo):
 | G28 Correcoes pos-varredura | ✅ 100% (11/11) — 2026-11-19 |
 | G29 Telemedicina | ✅ 100% (10/10) — Jitsi proprio com a identidade do MedBot e o logo de cada unidade; falta subir no VPS (G9) |
 | G30 Observabilidade e cache | ✅ 100% (4/4) — cache Redis, Prometheus + Grafana, GlitchTip; falta subir no VPS (G9) |
+| G31 Seguranca e robustez | ✅ 100% (11/11) — papeis, isolamento por unidade, emergencia, reserva atomica, login por WhatsApp, webhook seguro, LGPD nos logs, portal e painel; config de producao em docs/deploy-configuracao.md |
 
 **Tasks pendentes em aberto:**
 - G9: T47–T50 (Deploy Hostinger + CapRover)

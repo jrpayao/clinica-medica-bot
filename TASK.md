@@ -8,7 +8,7 @@
 
 ## Progresso Geral
 
-`[●●●●●●●●●●]` 97% — 139/143 tasks concluídas (pendente: G9 Deploy; G16–G17 em BACKLOG)
+`[●●●●●●●●●●]` 97% — 150/154 tasks concluídas (pendente: G9 Deploy; G16–G17 em BACKLOG)
 
 > **Revisão de 2026-11-19:** varredura do código e das telas mostrou que T91–T102 estavam marcadas como concluídas sem código em nenhuma branch, e T90 só pela metade. Foram reabertas abaixo. G25–G27 e G28 foram registrados.
 
@@ -46,6 +46,7 @@
 | G28 — Correções pós-varredura     | —         | 11/11       | `[●●●●●]` 100%  |
 | G29 — Telemedicina                | T149–T158 | 10/10       | `[●●●●●]` 100%  |
 | G30 — Observabilidade e cache     | T159–T162 | 4/4         | `[●●●●●]` 100%  |
+| G31 — Segurança e robustez        | T163–T173 | 11/11       | `[●●●●●]` 100%  |
 
 
 ---
@@ -1490,45 +1491,47 @@ T103 (abstração WhatsApp) → T104 (E2E)
 
 ---
 
-## GRUPO 31 — Correções de segurança e robustez `[○○○○○]` 0%
+## GRUPO 31 — Correções de segurança e robustez `[●●●●●]` 100% ✅
 
 > Aberto em 2026-11-19 (branch `fix/hardening-seguranca`, a partir de `feature/observabilidade-cache`).
 > Origem: revisão completa (backend, frontends, produto/infra) com falhas conferidas no código. Pré-requisito do deploy (G9).
+> Concluído em 2026-11-20: cada task implementada com testes antes do código e revisada; revisão final da branch inteira com uma rodada de correções.
+> Testes: backend 1151+, painel 260, portal 62. Configuração obrigatória de produção em `docs/deploy-configuracao.md`.
 
-### ⬜ T163: Autorização por papel e área do paciente
+### ✅ T163: Autorização por papel e área do paciente
 - `require_role` em todas as rotas de agenda e clientes; PACIENTE_EXTERNO só acessa os próprios dados.
 - Rotas próprias do paciente: `GET /v1/paciente/atendimentos` e `POST /v1/paciente/atendimentos/{id}/cancelar`, amarradas ao `cliente_id` do token.
 - Teste "papel × rota".
 
-### ⬜ T164: Isolamento entre unidades por id
+### ✅ T164: Isolamento entre unidades por id
 - Convênios, planos, carteirinhas, catálogo (tipos de atendimento) e profissionais filtrados pela unidade em toda leitura e alteração por id. Ingestão do RAG por unidade.
 - Teste "unidade A × id da unidade B".
 
-### ⬜ T165: Emergência confiável
+### ✅ T165: Emergência confiável
 - Detecção com normalização de acentos e caixa, termos ampliados; após o alerta a sessão fica bloqueada para agendamento (SAMU 192).
 
-### ⬜ T166: Reserva atômica de horário
+### ✅ T166: Reserva atômica de horário
 - Reserva por UPDATE condicional (só se DISPONIVEL), índice único parcial em `atendimentos(slot_id)` para status ativos; mesmo cuidado na fila de espera e no reagendamento. Liberação de reserva não confirmada volta ao agendamento. Índices que faltam.
 
-### ⬜ T167: Chat público sem sequestro de cadastro e com limites
+### ✅ T167: Chat público sem sequestro de cadastro e com limites
 - Contato de paciente existente não é alterado pelo chat sem verificação; o chat não revela dados do titular do CPF.
 - 60 mensagens/hora por sessão, tamanho máximo da mensagem, tempo limite na chamada à IA, limite de criação de sessão.
 
-### ⬜ T168: Login do paciente por código no WhatsApp
+### ✅ T168: Login do paciente por código no WhatsApp
 - Código enviado pela mensageria (WhatsApp), nunca devolvido na resposta; limite de tentativas; sem cadastro automático em unidade arbitrária.
 - Refresh token revogável (usuário desativado não renova); `sub` sem CPF.
 
-### ⬜ T169: Webhook do WhatsApp seguro e por unidade
+### ✅ T169: Webhook do WhatsApp seguro e por unidade
 - Segredo obrigatório no webhook, deduplicação por id da mensagem, instância mapeada para a unidade (horários, billing e licença valem no canal).
 
-### ⬜ T170: Rotinas e limites
+### ✅ T170: Rotinas e limites
 - Lembretes idempotentes e no fuso da unidade; quotas do plano aplicadas; limites de billing só pela plataforma e persistidos.
 
-### ⬜ T171: Dados pessoais e operação
+### ✅ T171: Dados pessoais e operação
 - Mascarador de dados pessoais nos logs (structlog); link da teleconsulta com validade; `/health` checa dependências; trava de `SECRET_KEY` padrão fora do dev; ações por link sem cancelar via GET; invalidação do cache após o commit; reagendamento mantém teleconsulta; URL do logo sem depender do Host.
 
-### ⬜ T172: Portal do paciente
+### ✅ T172: Portal do paciente
 - Mensagens do chat sem HTML injetável; sessão vencida tratada (renovação ou volta ao login, botão sair); reconexão do chat; `100dvh` e acessibilidade; "Meus agendamentos" funcionando; build de produção com o ambiente certo.
 
-### ⬜ T173: Painel administrativo
+### ✅ T173: Painel administrativo
 - Renovação de sessão e tratamento de 401; troca de unidade recarrega as telas; rotas permitidas por perfil para todos os papéis; recepção acompanha a virada do dia; erros visíveis em usuários; rascunho do prontuário protegido; build de produção com o ambiente certo.
