@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import require_estabelecimento, require_role
+from app.api.v1.dependencies import require_estabelecimento, require_role, require_staff
 from app.core.database import get_db
 from app.schemas.especialidade import (
     EspecialidadeCreate,
@@ -22,6 +22,7 @@ router = APIRouter(prefix="/especialidades", tags=["Especialidades"])
 )
 async def listar_especialidades(
     db: AsyncSession = Depends(get_db),
+    _: dict = Depends(require_staff),
     estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
 ) -> list[EspecialidadeResponse]:
     """Lista especialidades ativas do estabelecimento logado."""
@@ -37,6 +38,7 @@ async def listar_especialidades(
 async def buscar_especialidade(
     especialidade_id: int,
     db: AsyncSession = Depends(get_db),
+    _: dict = Depends(require_staff),
     estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
 ) -> EspecialidadeResponse:
     service = EspecialidadeService(db)

@@ -8,7 +8,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import get_estabelecimento_id, get_current_user, require_role
+from app.api.v1.dependencies import get_estabelecimento_id, get_current_user, require_role, require_staff
 from app.core.config import PLANO_QUOTAS
 from app.core.database import get_db
 from app.schemas.licenca import AdminLicencaUpdate, LicencaResponse, PlanoQuotaInfo
@@ -28,6 +28,7 @@ router = APIRouter(tags=["Licença"])
     summary="Status da licença do estabelecimento logado",
 )
 async def minha_licenca(
+    _: dict = Depends(require_staff),
     estabelecimento_id: int = Depends(get_estabelecimento_id),
     db: AsyncSession = Depends(get_db),
 ) -> LicencaResponse:

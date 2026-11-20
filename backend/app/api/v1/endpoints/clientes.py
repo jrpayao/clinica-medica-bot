@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import get_current_user, require_estabelecimento, require_role
+from app.api.v1.dependencies import get_current_user, require_estabelecimento, require_role, require_staff
 from app.core.database import get_db
 from app.schemas.cliente import ClienteCreate, ClienteOut, ClienteUpdate
 from app.services.cliente_service import ClienteService
@@ -11,8 +11,8 @@ from app.services.cliente_service import ClienteService
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
 
 
-async def sem_medico(current_user: dict = Depends(get_current_user)) -> dict:
-    """Cadastro de clientes: MEDICO consulta os próprios pacientes em /profissional/clientes."""
+async def sem_medico(current_user: dict = Depends(require_staff)) -> dict:
+    """Cadastro de clientes: só equipe, e MEDICO consulta os próprios pacientes em /profissional/clientes."""
     if current_user.get("role") == "MEDICO":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

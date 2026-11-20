@@ -3,6 +3,8 @@
 Hierarquia:
   get_current_user → valida JWT
   require_role(...)→ garante roles permitidos
+  require_staff → só equipe da unidade/plataforma (nunca PACIENTE_EXTERNO)
+  get_cliente_atual → cliente dono do token de paciente (área própria do paciente)
   get_estabelecimento_id → extrai tenant do token (row-level isolation)
   require_estabelecimento → alias tipado para uso em endpoints
   verificar_licenca_ativa → bloqueia acesso se licença expirada/suspensa
@@ -17,11 +19,13 @@ from typing import Annotated
 import structlog
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import cache
 from app.core.database import get_db
 from app.core.security import verify_token
+from app.models.cliente import Cliente
 from app.models.licenca import Licenca, LicencaStatus
 
 log = structlog.get_logger(__name__)
@@ -79,6 +83,47 @@ def require_role(*roles: str):
         return current_user
 
     return check_role
+
+
+# Perfis da equipe. PACIENTE_EXTERNO (login por SMS) fica de fora de propósito: ele só usa /paciente/*.
+ROLES_EQUIPE = ("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA", "MEDICO")
+ROLES_EQUIPE_SEM_MEDICO = ("ADMIN_GLOBAL", "ADMIN_ESTABELECIMENTO", "RECEPCIONISTA")
+ROLE_PACIENTE = "PACIENTE_EXTERNO"
+
+require_staff = require_role(*ROLES_EQUIPE)
+require_staff_sem_medico = require_role(*ROLES_EQUIPE_SEM_MEDICO)
+
+
+async def get_cliente_atual(
+    current_user: Annotated[dict, Depends(require_role(ROLE_PACIENTE))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Cliente:
+    """Cliente dono do token do paciente; todas as rotas /paciente/* partem daqui.
+
+    Hoje o token traz o claim assinado `cliente_id` (e `sub` = CPF). É o único ponto que sabe
+    como o token identifica o cliente: mudar a identificação (T168) é mudar só esta função.
+    A unidade também vem do token, então cliente de outra unidade se comporta como inexistente.
+    """
+    cliente_id = current_user.get("cliente_id")
+    estabelecimento_id = current_user.get("estabelecimento_id")
+    if cliente_id is None or estabelecimento_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token de paciente incompleto. Faça login novamente.",
+        )
+    cliente = (
+        await db.execute(
+            select(Cliente).where(
+                Cliente.id == int(cliente_id), Cliente.estabelecimento_id == int(estabelecimento_id)
+            )
+        )
+    ).scalar_one_or_none()
+    if cliente is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Paciente não encontrado. Faça login novamente.",
+        )
+    return cliente
 
 
 def profissional_do_token(current_user: dict) -> int | None:

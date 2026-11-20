@@ -20,6 +20,7 @@ from app.api.v1.endpoints import (
     fila_espera,
     licenca,
     painel_profissional,
+    paciente,
     profissionais,
     rag,
     recepcao,
@@ -53,6 +54,7 @@ api_router.include_router(especialidades.router, dependencies=_LICENCA_DEP)
 api_router.include_router(profissionais.router,  dependencies=_LICENCA_DEP)
 api_router.include_router(clientes.router,       dependencies=_LICENCA_DEP)
 api_router.include_router(agenda.router,         dependencies=_LICENCA_DEP)
+api_router.include_router(paciente.router,       dependencies=_LICENCA_DEP)
 api_router.include_router(tipo_atendimentos.router, dependencies=_LICENCA_DEP)
 api_router.include_router(recepcao.router,      dependencies=_LICENCA_DEP)
 api_router.include_router(painel_profissional.router, dependencies=_LICENCA_DEP)

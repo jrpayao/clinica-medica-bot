@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import require_estabelecimento, require_role
+from app.api.v1.dependencies import require_estabelecimento, require_role, require_staff
 from app.core.database import get_db
 from app.schemas.atendimento import SlotResponse
 from app.schemas.profissional import (
@@ -21,6 +21,7 @@ router = APIRouter(prefix="/profissionais", tags=["Profissionais"])
 @router.get("/", response_model=list[ProfissionalResponse], summary="Listar profissionais")
 async def listar_profissionais(
     db: AsyncSession = Depends(get_db),
+    _: dict = Depends(require_staff),
     estabelecimento_id: Annotated[int, Depends(require_estabelecimento)] = ...,
 ) -> list[ProfissionalResponse]:
     service = ProfissionalService(db)
@@ -31,6 +32,7 @@ async def listar_profissionais(
 async def buscar_profissional(
     profissional_id: int,
     db: AsyncSession = Depends(get_db),
+    _: dict = Depends(require_staff),
 ) -> ProfissionalResponse:
     service = ProfissionalService(db)
     profissional = await service.buscar_por_id(profissional_id)

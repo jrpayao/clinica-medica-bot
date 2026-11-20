@@ -4,7 +4,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import get_current_user, get_profissional_restrito, require_estabelecimento
+from app.api.v1.dependencies import (
+    get_current_user,
+    get_profissional_restrito,
+    require_estabelecimento,
+    require_staff,
+)
 from app.core.database import get_db
 from app.core.redis import get_redis_client
 from app.models.atendimento import MotivoCancelamento
@@ -25,7 +30,8 @@ from app.services.agenda_service import (
 )
 from app.services.reagendamento_service import cancelar_com_motivo
 
-router = APIRouter(prefix="/agenda", tags=["Agenda"])
+# Agenda é da equipe: o paciente usa /paciente/atendimentos
+router = APIRouter(prefix="/agenda", tags=["Agenda"], dependencies=[Depends(require_staff)])
 
 
 def profissional_efetivo(restrito: int | None, pedido: int | None) -> int | None:
