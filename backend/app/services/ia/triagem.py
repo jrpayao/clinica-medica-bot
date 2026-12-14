@@ -37,6 +37,25 @@ MENSAGEM_EMERGENCIA_SAUDE_MENTAL = (
     "NÃO é possível agendar consulta por aqui neste momento. Sua vida é a prioridade."
 )
 
+MENSAGEM_EMERGENCIA_PSICOSE = (
+    "Pelo que você descreveu, é importante que você seja avaliado(a) por uma equipe de saúde pessoalmente, o quanto antes.\n\n"
+    "Procure agora um pronto atendimento, uma UPA ou o CAPS (Centro de Atenção Psicossocial) mais próximo, "
+    "de preferência acompanhado(a) de alguém de confiança.\n"
+    "Se houver risco para você ou para outras pessoas, ligue IMEDIATAMENTE para o SAMU: 192.\n"
+    "Se quiser conversar agora, o CVV (188) atende 24 horas, gratuito.\n\n"
+    "NÃO é possível agendar consulta por aqui neste momento. Seu cuidado é a prioridade."
+)
+
+MENSAGEM_EMERGENCIA_MANIA = (
+    "Pelo que você descreveu (muitos dias sem dormir, energia e pensamentos muito acelerados), "
+    "é importante uma avaliação presencial o quanto antes.\n\n"
+    "Procure agora um pronto atendimento, uma UPA ou o CAPS (Centro de Atenção Psicossocial) mais próximo, "
+    "de preferência acompanhado(a) de alguém de confiança.\n"
+    "Se houver risco para você ou para outras pessoas, ligue IMEDIATAMENTE para o SAMU: 192.\n"
+    "Se quiser conversar agora, o CVV (188) atende 24 horas, gratuito.\n\n"
+    "NÃO é possível agendar consulta por aqui neste momento. Seu cuidado é a prioridade."
+)
+
 # Lista unica e auditavel de padroes. O texto chega normalizado (minusculo, sem
 # acentos, espacos colapsados). "_G" admite ate 3 palavras intermediarias
 # ("dor muito forte no peito"). Cada item e (categoria, regex).
@@ -93,6 +112,40 @@ _PADROES_BRUTOS: list[tuple[str, str]] = [
 ]
 _PADROES_EMERGENCIA = [(cat, re.compile(rx)) for cat, rx in _PADROES_BRUTOS]
 
+# Psicose e mania (G32/T175). Padroes estreitos: "vozes" sozinho, "perseguindo o sonho" e
+# "nao durmo direito" nao disparam. Diferente da ideacao suicida, aceitam negacao estreita.
+_GV = r"(?:[\s,]+\w+)"  # palavra intermediaria, admitindo virgula
+_DIAS = r"(?:[2-9]|\d{2,}|dois|duas|tres|quatro|cinco|seis|sete|varios|vários)"
+_SEM_DORMIR = (
+    rf"(?:(?:nao\s+(?:durmo|dormi|consigo\s+dormir)|sem\s+dormir)\s+(?:ha\s+)?{_DIAS}\s+(?:dias|noites)\b"
+    r"|nao\s+durmo\s+nada\b)"
+)
+_ENERGIA = (
+    r"(?:nao\s+(?:sinto|tenho)\s+sono|nao\s+(?:estou\s+)?cansad[oa]"
+    r"|(?:cheio|cheia)\s+de\s+energia|muita\s+energia|energia\s+de\s+sobra)"
+)
+_PADROES_PSIQUICOS_BRUTOS: list[tuple[str, str]] = [
+    # Psicose: alucinacoes
+    ("PSICOSE", r"\b(?:ouvindo|ouco|escuto|escutando)\s+vozes\b(?!\s+(?:da|na|no|dos|das|de)\s+(?:tv|televisao|radio|vizinhos?|rua|corredor|cantores?))"),
+    ("PSICOSE", r"\bvozes\s+(?:que\s+)?(?:mandam|mandando|falam|falando|dizem|dizendo|ordenam)\s+(?:comigo|eu|(?:para|pra)\s+eu|me|em\s+mim)\b"),
+    ("PSICOSE", r"\bvozes\s+(?:dentro\s+d[ao]|n[ao])\s+(?:minha\s+)?cabeca\b"),
+    ("PSICOSE", r"\b(?:vejo|vendo)\s+(?:\w+\s+){0,2}coisas\s+que\s+(?:mais\s+)?ninguem\s+(?:ve|enxerga)\b"),
+    ("PSICOSE", r"\b(?:alucinacao|alucinacoes|alucinando)\b"),
+    # Psicose: persecucao forte
+    ("PSICOSE", r"\bestao\s+(?:todos\s+)?me\s+(?:perseguindo|vigiando|espionando)\b"),
+    ("PSICOSE", r"\bimplantaram\s+(?:um\s+)?(?:chip|microchip)\b"),
+    # Mania: sem dormir com muita energia
+    ("MANIA", rf"\b{_SEM_DORMIR}(?:{_GV}){{0,6}}[\s,]+{_ENERGIA}"),
+    ("MANIA", rf"\b{_ENERGIA}(?:{_GV}){{0,6}}[\s,]+{_SEM_DORMIR}"),
+    ("MANIA", rf"\bpensamentos\s+(?:muito\s+)?acelerados{_GV}{{0,4}}[\s,]+nao\s+(?:consigo\s+)?(?:parar|desligar)\b"),
+    ("MANIA", r"\bme\s+sinto\s+(?:totalmente\s+|completamente\s+)?invenciv\w+\b"),
+    ("MANIA", r"\b(?:me\s+sinto\s+escolhid[oa]\s+por\s+deus|deus\s+me\s+escolheu)\b"),
+]
+_PADROES_PSIQUICOS = [(cat, re.compile(rx)) for cat, rx in _PADROES_PSIQUICOS_BRUTOS]
+# Gasto impulsivo so conta junto com dias sem dormir
+_GASTO = re.compile(r"\bgastei\s+(?:tudo|todo\s+o\s+dinheiro|todas?\s+as?\s+(?:minhas\s+)?economias)\b")
+_SEM_DORMIR_RE = re.compile(rf"\b{_SEM_DORMIR}")
+
 
 def _normalizar(texto: str) -> str:
     """Minusculo, sem acentos e com espacos colapsados."""
@@ -121,11 +174,20 @@ def _negado(normalizado: str, inicio: int) -> bool:
     return _NEGADOR_ANTES.search(antes) is not None
 
 
+_NEGADOR_PSIQUICO = re.compile(r"\b(?:nao|nunca|jamais|sem|ninguem)\s+(?:\w+\s+){0,2}$")
+
+
+def _negado_psiquico(normalizado: str, inicio: int) -> bool:
+    antes = _FIM_DE_ORACAO.split(normalizado[:inicio])[-1]
+    return _NEGADOR_PSIQUICO.search(antes) is not None
+
+
 def classificar_emergencia(texto: str) -> str | None:
-    """Devolve a categoria ("CLINICA" ou "SAUDE_MENTAL") da emergencia, ou None.
+    """Devolve a categoria ("SAUDE_MENTAL", "PSICOSE", "MANIA" ou "CLINICA") da emergencia, ou None.
 
     Padroes sobre texto normalizado. Sem LLM: decisao deterministica e auditavel.
-    Saude mental tem precedencia (a orientacao inclui o CVV 188) e nunca e negada.
+    Saude mental tem precedencia (a orientacao inclui o CVV 188) e nunca e negada; depois
+    PSICOSE, MANIA e CLINICA. PSICOSE e MANIA aceitam so a negacao estreita ("nao ouco vozes").
     Sintomas clinicos negados ("nao tenho falta de ar") nao contam, mas basta um
     sintoma nao negado na mensagem para disparar.
     """
@@ -138,9 +200,27 @@ def classificar_emergencia(texto: str) -> str | None:
                 return categoria
             if not _negado(normalizado, m.start()):
                 achada = "CLINICA"
+    psiquica = _classificar_psiquica(normalizado)
+    if psiquica:
+        log.warning("emergencia_detectada", categoria=psiquica)
+        return psiquica
     if achada:
         log.warning("emergencia_detectada", categoria=achada)
     return achada
+
+
+def _classificar_psiquica(normalizado: str) -> str | None:
+    achadas: set[str] = set()
+    for categoria, padrao in _PADROES_PSIQUICOS:
+        for m in padrao.finditer(normalizado):
+            if not _negado_psiquico(normalizado, m.start()):
+                achadas.add(categoria)
+    if _GASTO.search(normalizado) and _SEM_DORMIR_RE.search(normalizado):
+        achadas.add("MANIA")
+    for categoria in ("PSICOSE", "MANIA"):
+        if categoria in achadas:
+            return categoria
+    return None
 
 
 def detectar_emergencia(texto: str) -> bool:
@@ -151,10 +231,21 @@ def detectar_emergencia(texto: str) -> bool:
 CONTATO_PADRAO = "fale com a recepção da clínica"
 
 
+_ORIENTACOES = {
+    "SAUDE_MENTAL": MENSAGEM_EMERGENCIA_SAUDE_MENTAL,
+    "PSICOSE": MENSAGEM_EMERGENCIA_PSICOSE,
+    "MANIA": MENSAGEM_EMERGENCIA_MANIA,
+}
+
+
+def orientacao_da_categoria(categoria: str | None) -> str:
+    """Texto de orientacao da categoria de risco (CLINICA e desconhecidas: SAMU 192)."""
+    return _ORIENTACOES.get(categoria or "", MENSAGEM_EMERGENCIA)
+
+
 def mensagem_da_emergencia(categoria: str | None, contato: str | None = None) -> str:
     """Texto de orientacao (SAMU 192; CVV 188 em saude mental) + saida para falar com humano."""
-    base = MENSAGEM_EMERGENCIA_SAUDE_MENTAL if categoria == "SAUDE_MENTAL" else MENSAGEM_EMERGENCIA
-    return f"{base}\n\nSe isso foi um engano, {contato or CONTATO_PADRAO}."
+    return f"{orientacao_da_categoria(categoria)}\n\nSe isso foi um engano, {contato or CONTATO_PADRAO}."
 
 
 def classificar_urgencia(
