@@ -18,13 +18,13 @@ Os valores padrão estão em `backend/app/services/caso_service.py` (constante `
 
 ## Estado da entrega
 
-O `TASK.md` deste ramo ainda mostra G32 com 0/13 e todas as tasks como pendentes. O código e o `git log` mostram que parte da Fatia 1 já está feita.
+A fatia 1 (T174 a T176) foi concluída e revisada em 2026-12-14. As demais fatias estão pendentes.
 
 | Task | Tema | Situação | Evidência |
 |---|---|---|---|
-| T174 | Modalidades por unidade e entidade "caso" | Feita no código | `backend/app/models/caso.py`, migration `8170cee1bf3a_g32_t174_modalidades_e_casos.py`, `backend/app/services/caso_service.py`, `backend/app/api/v1/endpoints/casos.py`, `backend/tests/unit/test_caso_service.py` |
-| T175 | Triagem de risco ampliada antes do pagamento | Feita no código | Psicose e mania em `backend/app/services/ia/triagem.py`, testes em `backend/tests/unit/test_triagem_psicose_mania.py`, `triar_caso` em `caso_service.py`, endpoint de triagem do paciente |
-| T176 | Escalas PHQ-9, GAD-7, ASRS, ISI | Pendente | nenhuma ocorrência de escalas em `backend/app` |
+| T174 | Modalidades por unidade e entidade "caso" | Concluída | `backend/app/models/caso.py`, migration `8170cee1bf3a_g32_t174_modalidades_e_casos.py`, `backend/app/services/caso_service.py`, `backend/app/api/v1/endpoints/casos.py`, `backend/tests/unit/test_caso_service.py` |
+| T175 | Triagem de risco ampliada antes do pagamento | Concluída | Psicose e mania em `backend/app/services/ia/triagem.py`, `triar_caso` em `caso_service.py`, endpoint de triagem do paciente; bloqueio de 24 h para novo caso após risco |
+| T176 | Escalas PHQ-9, GAD-7 e ASRS-6 (ISI aguarda licença) | Concluída | `backend/app/services/escalas.py` (pontuação fixa, sem IA), tabela `escalas_respostas`, endpoints do paciente e leitura da equipe; item 9 do PHQ-9 > 0 liga o alerta de risco |
 | T177 | Questionário adaptativo no portal | Pendente | sem tela nem endpoint de questionário |
 | T178 | Resumo da anamnese com lacunas | Pendente | só existe o resumo de triagem do agendamento comum |
 | T179 | Fila de casos do médico | Pendente | o endpoint de equipe só lê um caso por id |
@@ -34,10 +34,8 @@ O `TASK.md` deste ramo ainda mostra G32 com 0/13 e todas as tasks como pendentes
 | T185 | Validação de CRM, repasses, indicadores | Pendente | sem código |
 | T186 | Assinatura ICP-Brasil | Pendente | sem código |
 
-Commits da branch `feature/evs-saude-digital` neste ramo: plano do G32, tabelas, service com máquina de estados e consentimento, API de modalidades e casos, serviço de triagem de risco, índice único de caso aberto e consentimento único, endpoint de triagem do paciente, e categorias PSICOSE e MANIA no detector.
-
-!!! warning "Divergência"
-    O `TASK.md` não marca T174 nem T175 como concluídas, apesar do código. T175 também está parcial frente ao texto da task: o caso bloqueado e a orientação existem, mas o item 9 do PHQ-9 depende das escalas (T176), que não existem.
+!!! danger "Antes de usar com pacientes"
+    O texto das perguntas do PHQ-9, GAD-7 e ASRS em `backend/app/services/escalas.py` foi escrito sem consulta às versões oficiais em pt-BR. A pontuação segue as regras publicadas, mas a redação precisa ser conferida por um médico antes de qualquer uso clínico.
 
 ## O que já funciona
 
@@ -99,7 +97,7 @@ Os rótulos das setas descrevem a intenção; o código só valida a origem e o 
 
 ## O que falta, por fatia
 
-1. **Base do caso (T174 a T176):** falta só a pontuação das escalas.
+1. **Base do caso (T174 a T176):** concluída; falta validar o texto das escalas.
 2. **Assíncrona de ponta a ponta (T177 a T179):** questionário no portal, resumo com lacunas e fila do médico. O pagamento seria confirmado manualmente pela recepção no piloto.
 3. **Pagamento (T180):** gateway com PIX e cartão, webhook idempotente e reembolso.
 4. **Chat síncrono (T181, T182):** disponibilidade do médico, roteamento e chat gravado no prontuário, com migração para vídeo.

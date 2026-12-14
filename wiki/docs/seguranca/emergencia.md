@@ -74,3 +74,11 @@ stateDiagram-v2
 
 !!! warning "Divergência"
     `TASK.md` ainda mostra T174 e T175 como não iniciadas (grupo G32 em 0/13), mas modalidades, casos e a triagem de risco (inclusive PSICOSE e MANIA) já existem no código. Vale o código.
+
+### Bloqueio de 24 horas após risco
+
+Quando um caso termina em `BLOQUEADO_RISCO`, o mesmo paciente não consegue abrir outro caso na mesma unidade, em nenhuma modalidade, pelas 24 horas seguintes. A API responde 409 com a mesma orientação do caso bloqueado. Isso impede que o paciente refaça a triagem respondendo "não" para chegar ao pagamento. O prazo conta a partir do registro da mudança de status em `caso_status_historico`.
+
+### Escalas
+
+No PHQ-9, qualquer resposta acima de zero no item 9 (pensamentos de morte ou de se ferir) liga `alerta_risco` no caso e devolve ao paciente a orientação de saúde mental (CVV 188 e SAMU 192). O status do caso não muda, porque o médico precisa ver o caso. Um reenvio posterior com o item 9 igual a zero não desliga o alerta.
