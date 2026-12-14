@@ -64,3 +64,23 @@ class CasoEquipeOut(CasoOut):
     risco_categoria: str | None
     alerta_risco: bool
     motivo_encerramento: str | None
+
+
+class SinaisTriagemIn(BaseModel):
+    ideacao_suicida: bool
+    alucinacoes: bool
+    agitacao_sem_dormir: bool  # dias sem dormir com muita energia
+    intoxicacao: bool  # uso recente de álcool, drogas ou excesso de medicamento
+    emergencia_fisica: bool  # dor no peito, falta de ar, desmaio, sangramento intenso, sinais de AVC
+
+
+class TriagemIn(BaseModel):
+    queixa: Annotated[str, Field(min_length=3, max_length=2000)]
+    sinais: SinaisTriagemIn
+
+
+class TriagemOut(BaseModel):
+    bloqueado: bool
+    categoria: str | None
+    orientacao: str | None
+    caso: CasoOut

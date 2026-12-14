@@ -18,6 +18,8 @@ from app.schemas.caso import (
     ModalidadeConfigIn,
     ModalidadeConfigOut,
     ModalidadePacienteOut,
+    TriagemIn,
+    TriagemOut,
 )
 from app.services import caso_service
 from app.services.caso_service import CasoErro
@@ -169,3 +171,23 @@ async def consentir(
         return await caso_service.registrar_consentimento(db, caso, ip_do_cliente(request))
     except CasoErro as exc:
         raise _erro_409(exc) from exc
+
+
+@paciente.post("/casos/{caso_id}/triagem", response_model=TriagemOut, summary="Triagem de risco antes do pagamento")
+async def triar(
+    caso_id: int,
+    dados: TriagemIn,
+    cliente: Annotated[Cliente, Depends(get_cliente_atual)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    caso = await _caso_do_paciente(db, cliente, caso_id)
+    try:
+        resultado = await caso_service.triar_caso(db, caso, dados.queixa, dados.sinais.model_dump())
+    except CasoErro as exc:
+        raise _erro_409(exc) from exc
+    return TriagemOut(
+        bloqueado=resultado.bloqueado,
+        categoria=resultado.categoria,
+        orientacao=resultado.orientacao,
+        caso=CasoOut.model_validate(resultado.caso),
+    )
