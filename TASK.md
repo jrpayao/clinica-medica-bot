@@ -8,7 +8,7 @@
 
 ## Progresso Geral
 
-`[●●●●●●●●●●]` 97% — 150/154 tasks concluídas (pendente: G9 Deploy; G16–G17 em BACKLOG)
+`[●●●●●●●●●○]` 90% — 150/167 tasks concluídas (pendente: G9 Deploy, G32 EVS Saúde Digital; G16–G17 em BACKLOG)
 
 > **Revisão de 2026-11-19:** varredura do código e das telas mostrou que T91–T102 estavam marcadas como concluídas sem código em nenhuma branch, e T90 só pela metade. Foram reabertas abaixo. G25–G27 e G28 foram registrados.
 
@@ -47,6 +47,7 @@
 | G29 — Telemedicina                | T149–T158 | 10/10       | `[●●●●●]` 100%  |
 | G30 — Observabilidade e cache     | T159–T162 | 4/4         | `[●●●●●]` 100%  |
 | G31 — Segurança e robustez        | T163–T173 | 11/11       | `[●●●●●]` 100%  |
+| G32 — EVS Saúde Digital           | T174–T186 | 0/13        | `[○○○○○]` 0%    |
 
 
 ---
@@ -1535,3 +1536,82 @@ T103 (abstração WhatsApp) → T104 (E2E)
 
 ### ✅ T173: Painel administrativo
 - Renovação de sessão e tratamento de 401; troca de unidade recarrega as telas; rotas permitidas por perfil para todos os papéis; recepção acompanha a virada do dia; erros visíveis em usuários; rascunho do prontuário protegido; build de produção com o ambiente certo.
+
+---
+
+## GRUPO 32 — EVS Saúde Digital: avaliação assíncrona e chat médico `[○○○○○]` 0%
+
+> Aberto em 2026-12-14 (branch `feature/evs-saude-digital`, a partir de `fix/hardening-seguranca`).
+> Origem: `docs/Projeto_EVS_Saude_Digital.pdf`. Proposta, lacunas e requisitos em `docs/evs-saude-digital.md`.
+> Premissa: modalidades desligadas por padrão; nada vai ao ar sem validação no CRM-DF e revisão jurídica.
+
+### Fatia 1 — Base do caso
+
+### ⬜ T174: Modalidades por unidade e entidade "caso"
+- Configuração por unidade: ASSÍNCRONA e CHAT ligadas ou desligadas (padrão desligadas), preço e prazo (SLA) de cada uma.
+- Modelo `Caso` sem slot: modalidade, paciente, unidade, médico, status (TRIAGEM → AGUARDANDO_PAGAMENTO → NA_FILA → EM_AVALIACAO → AGUARDANDO_PACIENTE → CONCLUIDO / ENCERRADO_SEM_CONDUTA / CONVERTIDO / BLOQUEADO_RISCO), prazo, consentimento (versão, data, IP).
+- Migração Alembic; isolamento por unidade; teste "unidade A × caso da unidade B".
+
+### ⬜ T175: Triagem de risco ampliada antes do pagamento
+- Acrescentar psicose e mania aos padrões de `triagem.py` (intoxicação e ideação suicida já existem).
+- Caso em risco vai para BLOQUEADO_RISCO com orientação imediata (SAMU 192, CVV 188 quando couber), sem cobrança e sem fila.
+- Testes positivos e negativos de cada categoria nova.
+
+### ⬜ T176: Escalas validadas com pontuação fixa
+- PHQ-9, GAD-7, ASRS (e ISI após confirmar licença): perguntas, pontuação e faixas por regra, sem IA.
+- Item 9 do PHQ-9 > 0 marca risco e alerta o médico.
+- Testes de pontuação nos limites de cada faixa.
+
+### Fatia 2 — Assíncrona de ponta a ponta
+
+### ⬜ T177: Questionário adaptativo no portal
+- Fluxo: identificação → triagem → consentimento → pagamento → questionário (sintomas, duração, histórico, alergias, medicamentos, sinais de alerta, escalas conforme a queixa).
+- Caso sem atendimento anterior concluído é marcado "primeira avaliação".
+- Pagamento confirmado manualmente pela recepção até a T180.
+
+### ⬜ T178: Resumo da anamnese com lacunas
+- IA (via `billing_service`) organiza as respostas em anamnese estruturada e lista o que falta. Sem diagnóstico nem conduta no texto.
+- Resumo gravado no prontuário do caso; tempo limite e fallback como no chat.
+
+### ⬜ T179: Fila de casos do médico
+- Fila por prazo, com destaque para risco e "primeira avaliação"; alerta de prazo próximo para médico e gestor.
+- Ações: pedir complemento ao paciente, converter para chat, vídeo ou presencial, encerrar sem conduta (motivo obrigatório), concluir com avaliação, conduta e documentos.
+- Acesso ao caso registrado em auditoria.
+
+### Fatia 3 — Pagamento
+
+### ⬜ T180: Gateway de pagamento (PIX e cartão)
+- Interface de gateway com provedor "manual" (já usado na T177) e um real (decisão pendente: Asaas ou Mercado Pago).
+- Cobrança só após consentimento (e, no chat, após confirmar médico disponível); webhook autenticado e idempotente libera o caso para a fila.
+- Reembolso conforme a política da unidade quando o médico encerra sem conduta.
+
+### Fatia 4 — Chat síncrono
+
+### ⬜ T181: Disponibilidade do médico e roteamento
+- Médico marca "disponível agora" no painel; o portal só oferece o CHAT quando há médico livre.
+- Roteamento do caso pago para o médico disponível; expiração e devolução se ninguém aceitar.
+
+### ⬜ T182: Chat médico ↔ paciente em tempo real
+- WebSocket autenticado por papel; toda mensagem gravada no prontuário; limites de tamanho e frequência.
+- Médico pode interromper, migrar para vídeo (teleconsulta existente) ou encerrar.
+
+### Fatia 5 — Documentos e portal
+
+### ⬜ T183: Pedido de exames e regra de controlados
+- Novo tipo de documento "pedido de exames" com a marca da unidade.
+- Receita de controlado bloqueada enquanto não houver assinatura qualificada (T186).
+
+### ⬜ T184: Área "meus atendimentos" no portal
+- Lista de casos com status, pedidos de complemento, orientações, documentos e plano de acompanhamento.
+
+### Fatia 6 — Administração
+
+### ⬜ T185: Validação de médicos, repasses e indicadores
+- Cadastro do médico com CRM e UF validados antes de receber casos.
+- Repasse por caso concluído (relatório; split no gateway quando houver).
+- Indicadores por modalidade: volume, tempo até avaliação, prazo cumprido, conversões, encerramentos sem conduta, receita.
+
+### Fatia 7 — Assinatura
+
+### ⬜ T186: Assinatura digital ICP-Brasil
+- Assinatura qualificada de receitas, atestados e pedidos; código de verificação público. Provedor a definir.
