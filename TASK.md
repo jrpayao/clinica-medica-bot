@@ -8,7 +8,7 @@
 
 ## Progresso Geral
 
-`[●●●●●●●●●○]` 90% — 150/167 tasks concluídas (pendente: G9 Deploy, G32 EVS Saúde Digital; G16–G17 em BACKLOG)
+`[●●●●●●●●●○]` 90% — 153/167 tasks concluídas (pendente: G9 Deploy, G32 EVS Saúde Digital; G16–G17 em BACKLOG)
 
 > **Revisão de 2026-11-19:** varredura do código e das telas mostrou que T91–T102 estavam marcadas como concluídas sem código em nenhuma branch, e T90 só pela metade. Foram reabertas abaixo. G25–G27 e G28 foram registrados.
 
@@ -47,7 +47,7 @@
 | G29 — Telemedicina                | T149–T158 | 10/10       | `[●●●●●]` 100%  |
 | G30 — Observabilidade e cache     | T159–T162 | 4/4         | `[●●●●●]` 100%  |
 | G31 — Segurança e robustez        | T163–T173 | 11/11       | `[●●●●●]` 100%  |
-| G32 — EVS Saúde Digital           | T174–T186 | 0/13        | `[○○○○○]` 0%    |
+| G32 — EVS Saúde Digital           | T174–T186 | 3/13        | `[●○○○○]` 23%   |
 
 
 ---
@@ -1539,25 +1539,27 @@ T103 (abstração WhatsApp) → T104 (E2E)
 
 ---
 
-## GRUPO 32 — EVS Saúde Digital: avaliação assíncrona e chat médico `[○○○○○]` 0%
+## GRUPO 32 — EVS Saúde Digital: avaliação assíncrona e chat médico `[●○○○○]` 23%
 
 > Aberto em 2026-12-14 (branch `feature/evs-saude-digital`, a partir de `fix/hardening-seguranca`).
 > Origem: `docs/Projeto_EVS_Saude_Digital.pdf`. Proposta, lacunas e requisitos em `docs/evs-saude-digital.md`.
 > Premissa: modalidades desligadas por padrão; nada vai ao ar sem validação no CRM-DF e revisão jurídica.
+> Fatia 1 (T174–T176) concluída em 2026-12-14: caso, modalidades por unidade, triagem de risco antes do pagamento (com psicose e mania, e bloqueio de 24 h para novo caso após risco), escalas PHQ-9, GAD-7 e ASRS-6. Backend 1370 testes.
+> ⚠️ **Antes de usar com pacientes:** o texto das perguntas das escalas (`backend/app/services/escalas.py`) foi escrito sem consulta às versões oficiais em pt-BR e precisa ser conferido por um médico.
 
 ### Fatia 1 — Base do caso
 
-### ⬜ T174: Modalidades por unidade e entidade "caso"
+### ✅ T174: Modalidades por unidade e entidade "caso"
 - Configuração por unidade: ASSÍNCRONA e CHAT ligadas ou desligadas (padrão desligadas), preço e prazo (SLA) de cada uma.
 - Modelo `Caso` sem slot: modalidade, paciente, unidade, médico, status (TRIAGEM → AGUARDANDO_PAGAMENTO → NA_FILA → EM_AVALIACAO → AGUARDANDO_PACIENTE → CONCLUIDO / ENCERRADO_SEM_CONDUTA / CONVERTIDO / BLOQUEADO_RISCO), prazo, consentimento (versão, data, IP).
 - Migração Alembic; isolamento por unidade; teste "unidade A × caso da unidade B".
 
-### ⬜ T175: Triagem de risco ampliada antes do pagamento
+### ✅ T175: Triagem de risco ampliada antes do pagamento
 - Acrescentar psicose e mania aos padrões de `triagem.py` (intoxicação e ideação suicida já existem).
 - Caso em risco vai para BLOQUEADO_RISCO com orientação imediata (SAMU 192, CVV 188 quando couber), sem cobrança e sem fila.
 - Testes positivos e negativos de cada categoria nova.
 
-### ⬜ T176: Escalas validadas com pontuação fixa
+### ✅ T176: Escalas validadas com pontuação fixa
 - PHQ-9, GAD-7, ASRS (e ISI após confirmar licença): perguntas, pontuação e faixas por regra, sem IA.
 - Item 9 do PHQ-9 > 0 marca risco e alerta o médico.
 - Testes de pontuação nos limites de cada faixa.
