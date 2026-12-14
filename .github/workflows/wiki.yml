@@ -2,7 +2,7 @@ name: Publicar wiki
 
 on:
   push:
-    branches: [main]
+    branches: [main, docs/wiki]
     paths: ["wiki/**", ".github/workflows/wiki.yml"]
   workflow_dispatch:
 
