@@ -73,7 +73,7 @@ Resumo das regras criticas (detalhes completos no arquivo):
 
 ## DASHBOARD DE FEATURES — Ver `TASK.md`
 
-**Progresso geral:** `[●●●●●●●●●○]` 90% — 150 de 167 tasks concluidas (pendente: G9 Deploy, G32 EVS)
+**Progresso geral:** `[●●●●●●●●●○]` 90% — 153 de 167 tasks concluidas (pendente: G9 Deploy, G32 EVS)
 
 | Grupo | Status |
 |---|---|
@@ -109,7 +109,7 @@ Resumo das regras criticas (detalhes completos no arquivo):
 | G29 Telemedicina | ✅ 100% (10/10) — Jitsi proprio com a identidade do MedBot e o logo de cada unidade; falta subir no VPS (G9) |
 | G30 Observabilidade e cache | ✅ 100% (4/4) — cache Redis, Prometheus + Grafana, GlitchTip; falta subir no VPS (G9) |
 | G31 Seguranca e robustez | ✅ 100% (11/11) — papeis, isolamento por unidade, emergencia, reserva atomica, login por WhatsApp, webhook seguro, LGPD nos logs, portal e painel; config de producao em docs/deploy-configuracao.md |
-| G32 EVS Saude Digital | ⬜ 0% (0/13) — avaliacao assincrona e chat medico sem horario; proposta em docs/evs-saude-digital.md |
+| G32 EVS Saude Digital | 🔄 23% (3/13) — fatia 1 pronta (caso, triagem de risco, escalas; texto das escalas a validar por medico); avaliacao assincrona e chat medico sem horario; proposta em docs/evs-saude-digital.md |
 
 **Tasks pendentes em aberto:**
 - G9: T47–T50 (Deploy Hostinger + CapRover)

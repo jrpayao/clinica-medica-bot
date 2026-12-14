@@ -331,7 +331,7 @@ async def test_banco_recusa_dois_casos_abertos_da_mesma_modalidade(db_session):
 
 async def test_banco_aceita_novo_caso_depois_de_terminal(db_session):
     _, cliente, caso = await _caso_ativo(db_session)
-    await caso_service.transicionar(db_session, caso, StatusCaso.BLOQUEADO_RISCO)
+    await caso_service.transicionar(db_session, caso, StatusCaso.CANCELADO)
     outro = await caso_service.criar_caso(db_session, cliente, ASSINCRONA)
     assert outro.id != caso.id
 
@@ -349,3 +349,45 @@ async def test_criar_caso_perdendo_a_corrida_devolve_o_existente(db_session, mon
     monkeypatch.setattr(caso_service, "_caso_aberto", _primeira_vez_cega)
     devolvido, criado = await caso_service.abrir_caso(db_session, cliente, ASSINCRONA)
     assert devolvido.id == caso.id and criado is False
+
+
+# ── T175: quarentena de 24 h depois de um bloqueio por risco ─────────────────
+
+async def _bloquear(db, caso, categoria="PSICOSE"):
+    await caso_service.transicionar(db, caso, StatusCaso.BLOQUEADO_RISCO, risco_categoria=categoria, alerta_risco=True)
+
+
+async def test_criar_caso_recusado_por_24h_apos_bloqueio_com_a_orientacao(db_session):
+    from app.services.ia.triagem import orientacao_da_categoria
+
+    est, cliente, caso = await _caso_ativo(db_session)
+    await caso_service.salvar_config(db_session, est.id, CHAT, True, 14990, 1, "1")
+    await _bloquear(db_session, caso, "PSICOSE")
+    for modalidade in (ASSINCRONA, CHAT):
+        with pytest.raises(CasoErro) as exc:
+            await caso_service.criar_caso(db_session, cliente, modalidade)
+        assert exc.value.mensagem == orientacao_da_categoria("PSICOSE")
+
+
+async def test_criar_caso_liberado_apos_24h_do_bloqueio(db_session):
+    from sqlalchemy import update
+
+    from app.models.caso import CasoStatusHistorico
+
+    _, cliente, caso = await _caso_ativo(db_session)
+    await _bloquear(db_session, caso)
+    await db_session.execute(
+        update(CasoStatusHistorico)
+        .where(CasoStatusHistorico.caso_id == caso.id)
+        .values(created_at=datetime.now(UTC) - timedelta(hours=25))
+    )
+    novo = await caso_service.criar_caso(db_session, cliente, ASSINCRONA)
+    assert novo.id != caso.id
+
+
+async def test_bloqueio_de_um_paciente_nao_afeta_outro(db_session):
+    est, _, caso = await _caso_ativo(db_session)
+    await _bloquear(db_session, caso)
+    outro = await criar_cliente(db_session, est, nome="Outro")
+    novo = await caso_service.criar_caso(db_session, outro, ASSINCRONA)
+    assert novo.status == StatusCaso.TRIAGEM

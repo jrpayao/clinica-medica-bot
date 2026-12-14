@@ -15,13 +15,17 @@ from app.schemas.caso import (
     CasoCriarIn,
     CasoEquipeOut,
     CasoOut,
+    EscalaDefinicaoOut,
+    EscalaEquipeOut,
+    EscalaRespostasIn,
+    EscalaResultadoOut,
     ModalidadeConfigIn,
     ModalidadeConfigOut,
     ModalidadePacienteOut,
     TriagemIn,
     TriagemOut,
 )
-from app.services import caso_service
+from app.services import caso_service, escalas
 from app.services.caso_service import CasoErro
 
 # Configuração da modalidade (equipe)
@@ -82,6 +86,21 @@ async def ler_caso(
     return CasoEquipeOut(**campos, cliente_nome=cliente_nome)
 
 
+@casos.get("/{caso_id}/escalas", response_model=list[EscalaEquipeOut], summary="Escalas respondidas (equipe)")
+async def listar_escalas_do_caso(
+    caso_id: int,
+    estabelecimento_id: Annotated[int, Depends(require_estabelecimento)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[dict, Depends(require_role("MEDICO", "ADMIN_ESTABELECIMENTO", "ADMIN_GLOBAL"))],
+):
+    caso = (
+        await db.execute(select(Caso).where(Caso.id == caso_id, Caso.estabelecimento_id == estabelecimento_id))
+    ).scalar_one_or_none()
+    if caso is None:
+        raise HTTPException(status_code=404, detail="Caso não encontrado")
+    return await caso_service.listar_escalas(db, caso.id)
+
+
 async def _caso_do_paciente(db: AsyncSession, cliente: Cliente, caso_id: int) -> Caso:
     caso = (
         await db.execute(
@@ -104,6 +123,11 @@ async def modalidades_do_paciente(
 ):
     config = await caso_service.obter_config(db, cliente.estabelecimento_id)
     return [c for c in config.values() if c.ativa]
+
+
+@paciente.get("/escalas", response_model=list[EscalaDefinicaoOut], summary="Escalas disponíveis")
+async def definicoes_das_escalas(_: Annotated[Cliente, Depends(get_cliente_atual)]):
+    return escalas.definicoes()
 
 
 @paciente.post("/casos", response_model=CasoOut, status_code=status.HTTP_201_CREATED, summary="Abre um caso")
@@ -190,4 +214,36 @@ async def triar(
         categoria=resultado.categoria,
         orientacao=resultado.orientacao,
         caso=CasoOut.model_validate(resultado.caso),
+    )
+
+
+@paciente.post(
+    "/casos/{caso_id}/escalas/{codigo}", response_model=EscalaResultadoOut, summary="Responde uma escala validada"
+)
+async def responder_escala(
+    caso_id: int,
+    codigo: str,
+    dados: EscalaRespostasIn,
+    cliente: Annotated[Cliente, Depends(get_cliente_atual)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    codigo = codigo.upper()
+    caso = await _caso_do_paciente(db, cliente, caso_id)
+    if not escalas.codigo_valido(codigo):
+        raise HTTPException(status_code=404, detail="Escala não encontrada")
+    try:
+        feito = await caso_service.registrar_escala(db, caso, codigo, dados.respostas)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CasoErro as exc:
+        raise _erro_409(exc) from exc
+    r = feito.resultado
+    return EscalaResultadoOut(
+        escala=r.codigo,
+        pontuacao=r.pontuacao,
+        faixa=r.faixa,
+        risco=r.risco,
+        itens_marcados=r.itens_marcados,
+        nota=r.nota,
+        orientacao=feito.orientacao,
     )

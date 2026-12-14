@@ -121,15 +121,15 @@ _SEM_DORMIR = (
     r"|nao\s+durmo\s+nada\b)"
 )
 _ENERGIA = (
-    r"(?:nao\s+(?:sinto|tenho)\s+sono|nao\s+(?:estou\s+)?cansad[oa]"
+    r"(?:nao\s+(?:sinto|tenho)\s+sono|sem\s+(?:nenhum\s+)?sono(?:\s+nenhum)?|nao\s+(?:estou\s+)?cansad[oa]"
     r"|(?:cheio|cheia)\s+de\s+energia|muita\s+energia|energia\s+de\s+sobra)"
 )
 _PADROES_PSIQUICOS_BRUTOS: list[tuple[str, str]] = [
     # Psicose: alucinacoes
-    ("PSICOSE", r"\b(?:ouvindo|ouco|escuto|escutando)\s+vozes\b(?!\s+(?:da|na|no|dos|das|de)\s+(?:tv|televisao|radio|vizinhos?|rua|corredor|cantores?))"),
+    ("PSICOSE", r"\b(?:ouvindo|ouvir|ouvi|ouco|escuto|escutando|escutar)\s+vozes\b(?!\s+(?:da|na|no|dos|das|de)\s+(?:tv|televisao|radio|vizinhos?|rua|corredor|cantores?))"),
     ("PSICOSE", r"\bvozes\s+(?:que\s+)?(?:mandam|mandando|falam|falando|dizem|dizendo|ordenam)\s+(?:comigo|eu|(?:para|pra)\s+eu|me|em\s+mim)\b"),
     ("PSICOSE", r"\bvozes\s+(?:dentro\s+d[ao]|n[ao])\s+(?:minha\s+)?cabeca\b"),
-    ("PSICOSE", r"\b(?:vejo|vendo)\s+(?:\w+\s+){0,2}coisas\s+que\s+(?:mais\s+)?ninguem\s+(?:ve|enxerga)\b"),
+    ("PSICOSE", r"\b(?:vejo|vendo|vi|ver)\s+(?:\w+\s+){0,2}(?:coisas|vultos|gente|pessoas|sombras|figuras|bichos)\s+que\s+(?:mais\s+)?ninguem\s+(?:ve|enxerga)\b"),
     ("PSICOSE", r"\b(?:alucinacao|alucinacoes|alucinando)\b"),
     # Psicose: persecucao forte
     ("PSICOSE", r"\bestao\s+(?:todos\s+)?me\s+(?:perseguindo|vigiando|espionando)\b"),
@@ -174,7 +174,12 @@ def _negado(normalizado: str, inicio: int) -> bool:
     return _NEGADOR_ANTES.search(antes) is not None
 
 
-_NEGADOR_PSIQUICO = re.compile(r"\b(?:nao|nunca|jamais|sem|ninguem)\s+(?:\w+\s+){0,2}$")
+# Negador colado ao sintoma (o padrao comeca no verbo): "nao ouco vozes", "nao estou tendo alucinacoes",
+# "sem alucinacoes". Nada no meio: "nao durmo porque ouco vozes" NAO e negado.
+_NEGADOR_PSIQUICO = re.compile(
+    r"\b(?:(?:nao|nunca|jamais)\s+(?:(?:estou|to|tenho|tem|tive|ha)\s+(?:com\s+|tendo\s+)?)?"
+    r"|sem\s+(?:nenhuma\s+|nem\s+)?)$"
+)
 
 
 def _negado_psiquico(normalizado: str, inicio: int) -> bool:

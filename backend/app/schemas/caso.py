@@ -3,9 +3,10 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from app.models.caso import ModalidadeCaso, StatusCaso
+from app.services.escalas import NOTA_FIXA
 
 
 class ModalidadeConfigIn(BaseModel):
@@ -84,3 +85,41 @@ class TriagemOut(BaseModel):
     categoria: str | None
     orientacao: str | None
     caso: CasoOut
+
+
+class EscalaOpcaoOut(BaseModel):
+    valor: int
+    texto: str
+
+
+class EscalaDefinicaoOut(BaseModel):
+    codigo: str
+    titulo: str
+    instrucao: str
+    itens: list[str]
+    opcoes: list[EscalaOpcaoOut]
+
+
+class EscalaRespostasIn(BaseModel):
+    respostas: list[StrictInt]
+
+
+class EscalaResultadoOut(BaseModel):
+    escala: str
+    pontuacao: int
+    faixa: str
+    risco: bool
+    itens_marcados: int | None = None
+    nota: str
+    orientacao: str | None = None
+
+
+class EscalaEquipeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    escala: str
+    pontuacao: int
+    faixa: str
+    risco: bool
+    nota: str = NOTA_FIXA
+    created_at: datetime

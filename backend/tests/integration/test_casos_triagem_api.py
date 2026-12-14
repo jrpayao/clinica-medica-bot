@@ -184,3 +184,11 @@ async def test_log_nao_traz_a_queixa(async_client, db_session):
     assert logs
     assert "segredo-unico-123" not in str(logs)
     assert any(x.get("caso_id") == caso.id and x.get("categoria") == "PSICOSE" for x in logs)
+
+
+async def test_novo_caso_logo_apos_bloqueio_e_409_com_a_orientacao(async_client, db_session):
+    est, cliente, caso, h = await _cenario(db_session)
+    await async_client.post(f"/v1/paciente/casos/{caso.id}/triagem", json=_corpo(alucinacoes=True), headers=h)
+    r = await async_client.post("/v1/paciente/casos", json={"modalidade": "ASSINCRONA"}, headers=h)
+    assert r.status_code == 409
+    assert r.json()["detail"] == orientacao_da_categoria("PSICOSE")

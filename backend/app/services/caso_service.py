@@ -14,12 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.caso import Caso, CasoStatusHistorico, ModalidadeCaso, ModalidadeUnidade, StatusCaso
 from app.models.cliente import Cliente
+from app.models.escala import EscalaResposta
+from app.services import escalas
 from app.services.ia.triagem import classificar_emergencia, orientacao_da_categoria
 
 log = structlog.get_logger(__name__)
 
 S = StatusCaso
 
+QUARENTENA_RISCO = timedelta(hours=24)
 INDICE_CASO_ABERTO = "uq_casos_aberto_por_paciente_modalidade"
 
 PADROES = {
@@ -69,6 +72,10 @@ class TransicaoInvalidaError(CasoErro):
 
 class ConsentimentoInvalidoError(CasoErro):
     pass
+
+
+class RiscoRecenteError(CasoErro):
+    """Paciente teve um caso bloqueado por risco há pouco: recebe de novo a orientação da categoria."""
 
 
 @dataclass(frozen=True)
@@ -171,6 +178,27 @@ async def _caso_aberto(db: AsyncSession, cliente: Cliente, modalidade: Modalidad
     ).scalars().first()
 
 
+async def _recusar_se_risco_recente(db: AsyncSession, cliente: Cliente) -> None:
+    """Por 24 h após um bloqueio por risco, o paciente não abre outro caso (evita refazer a triagem negando o risco)."""
+    categoria = (
+        await db.execute(
+            select(Caso.risco_categoria)
+            .join(CasoStatusHistorico, CasoStatusHistorico.caso_id == Caso.id)
+            .where(
+                Caso.cliente_id == cliente.id,
+                Caso.estabelecimento_id == cliente.estabelecimento_id,
+                CasoStatusHistorico.status_novo == S.BLOQUEADO_RISCO,
+                CasoStatusHistorico.created_at > datetime.now(UTC) - QUARENTENA_RISCO,
+            )
+            .order_by(CasoStatusHistorico.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if categoria is not None:
+        log.warning("caso_recusado_risco_recente", cliente_id=cliente.id, categoria=categoria[0])
+        raise RiscoRecenteError(orientacao_da_categoria(categoria[0]))
+
+
 async def criar_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeCaso) -> Caso:
     """Abre um caso em TRIAGEM; se já há um aberto na mesma modalidade, devolve esse (criação idempotente)."""
     return (await abrir_caso(db, cliente, modalidade))[0]
@@ -184,6 +212,7 @@ async def abrir_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeC
     existente = await _caso_aberto(db, cliente, modalidade)
     if existente is not None:
         return existente, False
+    await _recusar_se_risco_recente(db, cliente)
     caso = Caso(
         estabelecimento_id=cliente.estabelecimento_id,
         cliente_id=cliente.id,
@@ -294,3 +323,46 @@ async def triar_caso(db: AsyncSession, caso: Caso, queixa: str, sinais: dict[str
     await db.flush()
     log.info("caso_triagem_aprovada", caso_id=caso.id)
     return ResultadoTriagem(False, None, None, caso)
+
+
+STATUS_ESCALAS_EDITAVEIS = (S.TRIAGEM, S.AGUARDANDO_PAGAMENTO, S.NA_FILA, S.AGUARDANDO_PACIENTE)
+
+
+@dataclass
+class ResultadoEscalaCaso:
+    resultado: escalas.ResultadoEscala
+    orientacao: str | None
+
+
+async def registrar_escala(db: AsyncSession, caso: Caso, codigo: str, respostas: list[int]) -> ResultadoEscalaCaso:
+    """Pontua e grava (ou substitui) a escala do caso. ValueError se as respostas forem inválidas.
+
+    PHQ-9 com item 9 positivo acende o alerta de risco do caso, sem mudar o status: o médico precisa ver.
+    """
+    resultado = escalas.pontuar(codigo, respostas)
+    if caso.status not in STATUS_ESCALAS_EDITAVEIS:
+        raise CasoErro("As escalas não podem mais ser alteradas neste caso")
+    linha = (
+        await db.execute(select(EscalaResposta).where(EscalaResposta.caso_id == caso.id, EscalaResposta.escala == codigo))
+    ).scalar_one_or_none()
+    if linha is None:
+        linha = EscalaResposta(caso_id=caso.id, estabelecimento_id=caso.estabelecimento_id, escala=codigo)
+        db.add(linha)
+    linha.respostas = list(respostas)
+    linha.pontuacao = resultado.pontuacao
+    linha.faixa = resultado.faixa
+    linha.risco = resultado.risco
+    orientacao = None
+    if resultado.risco:
+        caso.alerta_risco = True
+        if not caso.risco_categoria:
+            caso.risco_categoria = "SAUDE_MENTAL"
+        orientacao = orientacao_da_categoria("SAUDE_MENTAL")
+        log.warning("escala_risco_detectado", caso_id=caso.id, escala=codigo)
+    await db.flush()
+    return ResultadoEscalaCaso(resultado, orientacao)
+
+
+async def listar_escalas(db: AsyncSession, caso_id: int) -> list[EscalaResposta]:
+    consulta = select(EscalaResposta).where(EscalaResposta.caso_id == caso_id).order_by(EscalaResposta.id)
+    return list((await db.execute(consulta)).scalars())

@@ -29,6 +29,14 @@ PSICOSE_POSITIVOS = [
     "estão me vigiando pela janela",
     "implantaram um chip na minha cabeça",
     "não ouço vozes mas estou ouvindo vozes agora",
+    "não durmo porque ouço vozes",
+    "ninguém acredita que ouço vozes",
+    "estou sem paz ouvindo vozes",
+    "não paro de ouvir vozes",
+    "comecei a ouvir vozes",
+    "vejo vultos que ninguém vê",
+    "comecei a ver vultos que ninguém vê",
+    "estou vendo gente que ninguém vê",
 ]
 PSICOSE_NEGATIVOS = [
     "não ouço vozes",
@@ -37,6 +45,10 @@ PSICOSE_NEGATIVOS = [
     "não tenho alucinações",
     "sem alucinações",
     "não vejo coisas que ninguém vê",
+    "não estou tendo alucinações",
+    "não vejo vultos que ninguém vê",
+    "gosto de ouvir vozes de cantores",
+    "vejo muita gente na rua",
     "vozes",
     "gosto de ouvir vozes de cantores",
     "estou perseguindo o sonho de ser médico",
@@ -55,6 +67,8 @@ MANIA_POSITIVOS = [
     "gastei todo o dinheiro de uma vez e estou sem dormir há 4 noites",
     "me sinto invencível",
     "me sinto escolhido por Deus",
+    "estou sem dormir há 4 dias, sem sono nenhum",
+    "não durmo há 4 dias e estou sem nenhum sono",
 ]
 MANIA_NEGATIVOS = [
     "não durmo direito",
