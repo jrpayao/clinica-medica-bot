@@ -17,6 +17,7 @@ from app.models.avaliacao import Avaliacao, AvaliacaoCanal
 from app.models.auditoria import AuditoriaAcao, TipoAuditoria
 from app.models.base import Base, TimestampMixin
 from app.models.caso import Caso, CasoStatusHistorico, ModalidadeCaso, ModalidadeUnidade, StatusCaso
+from app.models.escala import EscalaResposta
 from app.models.cliente import Cliente, ModalidadePagamento
 from app.models.cliente_convenio import ClienteConvenio
 from app.models.config_plataforma import ConfigPlataforma
@@ -46,6 +47,7 @@ from app.models.token_usage import TokenUsage
 from app.models.usuario import Usuario, UsuarioRole
 
 __all__ = [
+    "EscalaResposta",
     "Caso",
     "CasoStatusHistorico",
     "ModalidadeCaso",

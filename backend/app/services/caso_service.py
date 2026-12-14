@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.caso import Caso, CasoStatusHistorico, ModalidadeCaso, ModalidadeUnidade, StatusCaso
 from app.models.cliente import Cliente
+from app.models.escala import EscalaResposta
+from app.services import escalas
 from app.services.ia.triagem import classificar_emergencia, orientacao_da_categoria
 
 log = structlog.get_logger(__name__)
@@ -321,3 +323,46 @@ async def triar_caso(db: AsyncSession, caso: Caso, queixa: str, sinais: dict[str
     await db.flush()
     log.info("caso_triagem_aprovada", caso_id=caso.id)
     return ResultadoTriagem(False, None, None, caso)
+
+
+STATUS_ESCALAS_EDITAVEIS = (S.TRIAGEM, S.AGUARDANDO_PAGAMENTO, S.NA_FILA, S.AGUARDANDO_PACIENTE)
+
+
+@dataclass
+class ResultadoEscalaCaso:
+    resultado: escalas.ResultadoEscala
+    orientacao: str | None
+
+
+async def registrar_escala(db: AsyncSession, caso: Caso, codigo: str, respostas: list[int]) -> ResultadoEscalaCaso:
+    """Pontua e grava (ou substitui) a escala do caso. ValueError se as respostas forem inválidas.
+
+    PHQ-9 com item 9 positivo acende o alerta de risco do caso, sem mudar o status: o médico precisa ver.
+    """
+    resultado = escalas.pontuar(codigo, respostas)
+    if caso.status not in STATUS_ESCALAS_EDITAVEIS:
+        raise CasoErro("As escalas não podem mais ser alteradas neste caso")
+    linha = (
+        await db.execute(select(EscalaResposta).where(EscalaResposta.caso_id == caso.id, EscalaResposta.escala == codigo))
+    ).scalar_one_or_none()
+    if linha is None:
+        linha = EscalaResposta(caso_id=caso.id, estabelecimento_id=caso.estabelecimento_id, escala=codigo)
+        db.add(linha)
+    linha.respostas = list(respostas)
+    linha.pontuacao = resultado.pontuacao
+    linha.faixa = resultado.faixa
+    linha.risco = resultado.risco
+    orientacao = None
+    if resultado.risco:
+        caso.alerta_risco = True
+        if not caso.risco_categoria:
+            caso.risco_categoria = "SAUDE_MENTAL"
+        orientacao = orientacao_da_categoria("SAUDE_MENTAL")
+        log.warning("escala_risco_detectado", caso_id=caso.id, escala=codigo)
+    await db.flush()
+    return ResultadoEscalaCaso(resultado, orientacao)
+
+
+async def listar_escalas(db: AsyncSession, caso_id: int) -> list[EscalaResposta]:
+    consulta = select(EscalaResposta).where(EscalaResposta.caso_id == caso_id).order_by(EscalaResposta.id)
+    return list((await db.execute(consulta)).scalars())
