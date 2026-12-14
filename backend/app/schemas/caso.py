@@ -1,0 +1,66 @@
+"""Schemas da API de modalidades e casos (G32). Nenhuma resposta traz o CPF do paciente."""
+
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.caso import ModalidadeCaso, StatusCaso
+
+
+class ModalidadeConfigIn(BaseModel):
+    ativa: bool
+    preco_centavos: Annotated[int, Field(gt=0)]
+    prazo_horas: Annotated[int, Field(ge=1, le=168)]
+    termo_versao: Annotated[str, Field(min_length=1, max_length=20)] = "1"
+
+
+class ModalidadeConfigOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    modalidade: ModalidadeCaso
+    ativa: bool
+    preco_centavos: int
+    prazo_horas: int
+    termo_versao: str
+
+
+class ModalidadePacienteOut(BaseModel):
+    """O que o paciente vê de uma modalidade ativa: nome, preço e prazo."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    modalidade: ModalidadeCaso
+    preco_centavos: int
+    prazo_horas: int
+
+
+class CasoCriarIn(BaseModel):
+    modalidade: ModalidadeCaso
+
+
+class CasoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    modalidade: ModalidadeCaso
+    status: StatusCaso
+    preco_centavos: int
+    prazo_horas: int
+    prazo_em: datetime | None
+    primeira_avaliacao: bool
+    triagem_aprovada_em: datetime | None
+    consentimento_termo_versao: str | None
+    consentimento_em: datetime | None
+    pago_em: datetime | None
+    created_at: datetime
+
+
+class CasoEquipeOut(CasoOut):
+    estabelecimento_id: int
+    cliente_id: int
+    cliente_nome: str
+    profissional_id: int | None
+    risco_categoria: str | None
+    alerta_risco: bool
+    motivo_encerramento: str | None

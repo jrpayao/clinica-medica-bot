@@ -12,6 +12,7 @@ from app.api.v1.endpoints import (
     agenda,
     auth,
     billing,
+    casos,
     chat,
     clientes,
     convenios,
@@ -58,6 +59,9 @@ api_router.include_router(paciente.router,       dependencies=_LICENCA_DEP)
 api_router.include_router(tipo_atendimentos.router, dependencies=_LICENCA_DEP)
 api_router.include_router(recepcao.router,      dependencies=_LICENCA_DEP)
 api_router.include_router(painel_profissional.router, dependencies=_LICENCA_DEP)
+api_router.include_router(casos.modalidades, dependencies=_LICENCA_DEP)
+api_router.include_router(casos.casos, dependencies=_LICENCA_DEP)
+api_router.include_router(casos.paciente, dependencies=_LICENCA_DEP)
 api_router.include_router(fila_espera.router, dependencies=_LICENCA_DEP)
 api_router.include_router(relatorios.router, dependencies=_LICENCA_DEP)
 api_router.include_router(telemedicina.profissional, dependencies=_LICENCA_DEP)
