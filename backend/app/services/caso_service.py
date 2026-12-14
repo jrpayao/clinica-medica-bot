@@ -1,0 +1,236 @@
+"""Casos (G32): modalidades por unidade e máquina de estados da avaliação sem horário marcado.
+
+A IA só coleta e organiza; quem avalia é o médico. Toda mudança de status passa por `transicionar`.
+"""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.atendimento import Atendimento, AtendimentoStatus
+from app.models.caso import Caso, CasoStatusHistorico, ModalidadeCaso, ModalidadeUnidade, StatusCaso
+from app.models.cliente import Cliente
+
+log = structlog.get_logger(__name__)
+
+S = StatusCaso
+
+PADROES = {
+    ModalidadeCaso.ASSINCRONA: (9990, 24),  # centavos, horas
+    ModalidadeCaso.CHAT: (14990, 1),
+}
+
+STATUS_ABERTOS = (S.TRIAGEM, S.AGUARDANDO_PAGAMENTO, S.NA_FILA, S.EM_AVALIACAO, S.AGUARDANDO_PACIENTE)
+
+TRANSICOES: dict[StatusCaso, frozenset[StatusCaso]] = {
+    S.TRIAGEM: frozenset({S.AGUARDANDO_PAGAMENTO, S.BLOQUEADO_RISCO, S.CANCELADO}),
+    S.AGUARDANDO_PAGAMENTO: frozenset({S.NA_FILA, S.CANCELADO}),
+    S.NA_FILA: frozenset({S.EM_AVALIACAO, S.CANCELADO}),
+    S.EM_AVALIACAO: frozenset({S.AGUARDANDO_PACIENTE, S.CONCLUIDO, S.ENCERRADO_SEM_CONDUTA, S.CONVERTIDO}),
+    S.AGUARDANDO_PACIENTE: frozenset({S.EM_AVALIACAO}),
+}
+
+# Campos que quem chama pode informar junto com a transição
+CAMPOS_PERMITIDOS = frozenset(
+    {
+        "profissional_id",
+        "motivo_encerramento",
+        "triagem_aprovada_em",
+        "risco_categoria",
+        "alerta_risco",
+    }
+)
+
+
+class CasoErro(Exception):
+    """Erro de regra de negócio do caso; a API o devolve como HTTP 409 com a mensagem em pt-BR."""
+
+    def __init__(self, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.mensagem = mensagem
+
+
+class ModalidadeIndisponivelError(CasoErro):
+    def __init__(self) -> None:
+        super().__init__("Modalidade indisponível nesta unidade")
+
+
+class TransicaoInvalidaError(CasoErro):
+    pass
+
+
+class ConsentimentoInvalidoError(CasoErro):
+    pass
+
+
+@dataclass(frozen=True)
+class ConfigModalidade:
+    modalidade: ModalidadeCaso
+    ativa: bool
+    preco_centavos: int
+    prazo_horas: int
+    termo_versao: str
+
+
+def _config_de(modalidade: ModalidadeCaso, linha: ModalidadeUnidade | None) -> ConfigModalidade:
+    if linha is None:
+        preco, prazo = PADROES[modalidade]
+        return ConfigModalidade(modalidade, False, preco, prazo, "1")
+    return ConfigModalidade(modalidade, linha.ativa, linha.preco_centavos, linha.prazo_horas, linha.termo_versao)
+
+
+async def _linha(db: AsyncSession, estabelecimento_id: int, modalidade: ModalidadeCaso) -> ModalidadeUnidade | None:
+    return (
+        await db.execute(
+            select(ModalidadeUnidade).where(
+                ModalidadeUnidade.estabelecimento_id == estabelecimento_id,
+                ModalidadeUnidade.modalidade == modalidade,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def obter_config(db: AsyncSession, estabelecimento_id: int) -> dict[ModalidadeCaso, ConfigModalidade]:
+    """As duas modalidades da unidade: a linha gravada ou, sem ela, o padrão desligado."""
+    linhas = (
+        await db.execute(select(ModalidadeUnidade).where(ModalidadeUnidade.estabelecimento_id == estabelecimento_id))
+    ).scalars()
+    por_modalidade = {linha.modalidade: linha for linha in linhas}
+    return {m: _config_de(m, por_modalidade.get(m)) for m in ModalidadeCaso}
+
+
+async def salvar_config(
+    db: AsyncSession,
+    estabelecimento_id: int,
+    modalidade: ModalidadeCaso,
+    ativa: bool,
+    preco_centavos: int,
+    prazo_horas: int,
+    termo_versao: str,
+) -> ConfigModalidade:
+    linha = await _linha(db, estabelecimento_id, modalidade)
+    if linha is None:
+        linha = ModalidadeUnidade(estabelecimento_id=estabelecimento_id, modalidade=modalidade)
+        db.add(linha)
+    linha.ativa = ativa
+    linha.preco_centavos = preco_centavos
+    linha.prazo_horas = prazo_horas
+    linha.termo_versao = termo_versao
+    await db.flush()
+    log.info("modalidade_configurada", estabelecimento_id=estabelecimento_id, modalidade=modalidade, ativa=ativa)
+    return _config_de(modalidade, linha)
+
+
+async def _primeira_avaliacao(db: AsyncSession, cliente: Cliente) -> bool:
+    """Verdadeiro quando o paciente nunca foi atendido na unidade (consulta realizada ou caso concluído)."""
+    consulta = (
+        await db.execute(
+            select(Atendimento.id)
+            .where(
+                Atendimento.cliente_id == cliente.id,
+                Atendimento.estabelecimento_id == cliente.estabelecimento_id,
+                Atendimento.status == AtendimentoStatus.REALIZADA,
+            )
+            .limit(1)
+        )
+    ).first()
+    if consulta is not None:
+        return False
+    caso = (
+        await db.execute(
+            select(Caso.id)
+            .where(
+                Caso.cliente_id == cliente.id,
+                Caso.estabelecimento_id == cliente.estabelecimento_id,
+                Caso.status == S.CONCLUIDO,
+            )
+            .limit(1)
+        )
+    ).first()
+    return caso is None
+
+
+async def criar_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeCaso) -> Caso:
+    """Abre um caso em TRIAGEM; se já há um aberto na mesma modalidade, devolve esse (criação idempotente)."""
+    return (await abrir_caso(db, cliente, modalidade))[0]
+
+
+async def abrir_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeCaso) -> tuple[Caso, bool]:
+    """Como `criar_caso`, mas informa se o caso foi criado agora (True) ou já existia aberto (False)."""
+    config = _config_de(modalidade, await _linha(db, cliente.estabelecimento_id, modalidade))
+    if not config.ativa:
+        raise ModalidadeIndisponivelError()
+    existente = (
+        await db.execute(
+            select(Caso).where(
+                Caso.cliente_id == cliente.id,
+                Caso.estabelecimento_id == cliente.estabelecimento_id,
+                Caso.modalidade == modalidade,
+                Caso.status.in_(STATUS_ABERTOS),
+            )
+        )
+    ).scalars().first()
+    if existente is not None:
+        return existente, False
+    caso = Caso(
+        estabelecimento_id=cliente.estabelecimento_id,
+        cliente_id=cliente.id,
+        modalidade=modalidade,
+        status=S.TRIAGEM,
+        preco_centavos=config.preco_centavos,
+        prazo_horas=config.prazo_horas,
+        primeira_avaliacao=await _primeira_avaliacao(db, cliente),
+    )
+    db.add(caso)
+    await db.flush()
+    log.info("caso_criado", caso_id=caso.id, estabelecimento_id=caso.estabelecimento_id, modalidade=modalidade)
+    return caso, True
+
+
+async def transicionar(db: AsyncSession, caso: Caso, novo_status: StatusCaso, **campos) -> Caso:
+    """Único ponto que muda o status do caso; valida a transição e as exigências do status de destino."""
+    anterior = caso.status
+    if novo_status not in TRANSICOES.get(anterior, frozenset()):
+        raise TransicaoInvalidaError(f"Transição inválida: {anterior.value} para {novo_status.value}")
+    desconhecidos = set(campos) - CAMPOS_PERMITIDOS
+    if desconhecidos:
+        raise ValueError(f"Campos não permitidos na transição: {sorted(desconhecidos)}")
+
+    def valor(nome: str):
+        return campos[nome] if nome in campos else getattr(caso, nome)
+
+    if novo_status == S.AGUARDANDO_PAGAMENTO and not (valor("triagem_aprovada_em") and caso.consentimento_em):
+        raise CasoErro("Triagem aprovada e consentimento são necessários antes do pagamento")
+    if novo_status == S.EM_AVALIACAO and valor("profissional_id") is None:
+        raise CasoErro("Informe o profissional que assume o caso")
+    if novo_status == S.ENCERRADO_SEM_CONDUTA and not (valor("motivo_encerramento") or "").strip():
+        raise CasoErro("Informe o motivo do encerramento")
+
+    for nome, v in campos.items():
+        setattr(caso, nome, v)
+    if novo_status == S.NA_FILA:
+        agora = datetime.now(UTC)
+        caso.pago_em = agora
+        caso.prazo_em = agora + timedelta(hours=caso.prazo_horas)
+
+    caso.status = novo_status
+    db.add(CasoStatusHistorico(caso_id=caso.id, status_anterior=anterior, status_novo=novo_status))
+    await db.flush()
+    log.info("caso_transicionado", caso_id=caso.id, de=anterior.value, para=novo_status.value)
+    return caso
+
+
+async def registrar_consentimento(db: AsyncSession, caso: Caso, ip: str | None) -> Caso:
+    """Guarda o aceite do termo vigente da modalidade. Só vale em TRIAGEM, depois da triagem aprovada."""
+    if caso.status != S.TRIAGEM or caso.triagem_aprovada_em is None:
+        raise ConsentimentoInvalidoError("O consentimento só pode ser dado após a triagem ser aprovada")
+    config = _config_de(caso.modalidade, await _linha(db, caso.estabelecimento_id, caso.modalidade))
+    caso.consentimento_termo_versao = config.termo_versao
+    caso.consentimento_em = datetime.now(UTC)
+    caso.consentimento_ip = ip
+    await db.flush()
+    log.info("caso_consentimento", caso_id=caso.id, termo_versao=config.termo_versao)
+    return caso
