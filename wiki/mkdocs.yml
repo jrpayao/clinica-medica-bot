@@ -1,0 +1,72 @@
+site_name: MedBot — Documentação
+site_description: Plataforma de atendimento e agendamento médico com IA
+repo_url: https://github.com/jrpayao/clinica-medica-bot
+edit_uri: edit/main/wiki/docs/
+docs_dir: docs
+theme:
+  name: material
+  language: pt-BR
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: teal
+      toggle: {icon: material/brightness-7, name: Modo escuro}
+    - scheme: slate
+      primary: teal
+      toggle: {icon: material/brightness-4, name: Modo claro}
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed: {alternate_style: true}
+  - tables
+  - toc: {permalink: true}
+nav:
+  - Início: index.md
+  - Produto:
+      - produto/index.md
+      - Jornadas por perfil: produto/jornadas.md
+      - Funcionalidades: produto/funcionalidades.md
+      - EVS Saúde Digital (G32): produto/evs-saude-digital.md
+      - Histórico de entregas: produto/historico.md
+  - Arquitetura:
+      - arquitetura/index.md
+      - Backend: arquitetura/backend.md
+      - Modelo de dados: arquitetura/dados.md
+      - IA, chat e triagem: arquitetura/ia.md
+      - Multiunidade e licenças: arquitetura/multiunidade.md
+      - Telemedicina: arquitetura/telemedicina.md
+      - WhatsApp e notificações: arquitetura/mensageria.md
+      - Tarefas agendadas: arquitetura/workers.md
+      - Observabilidade: arquitetura/observabilidade.md
+  - Segurança:
+      - seguranca/index.md
+      - Autenticação e papéis: seguranca/autenticacao.md
+      - Isolamento entre unidades: seguranca/isolamento.md
+      - Emergência e segurança do paciente: seguranca/emergencia.md
+      - LGPD e dados pessoais: seguranca/lgpd.md
+  - API:
+      - api/index.md
+  - Frontends:
+      - frontends/index.md
+      - Portal do paciente: frontends/portal.md
+      - Painel administrativo: frontends/admin.md
+  - Operação:
+      - operacao/index.md
+      - Ambiente local: operacao/ambiente-local.md
+      - Testes: operacao/testes.md
+      - Deploy e produção: operacao/deploy.md
+  - Desenvolvimento:
+      - desenvolvimento/index.md
+      - Decisões técnicas (ADRs): desenvolvimento/decisoes.md

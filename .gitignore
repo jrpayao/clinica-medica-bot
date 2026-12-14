@@ -51,3 +51,6 @@ infra/observabilidade/segredos/
 # GlitchTip: configuracao gerada, com senhas
 infra/glitchtip/.env
 infra/glitchtip/segredos/
+
+# Wiki (MkDocs) build output
+wiki/site/
