@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,7 +67,20 @@ class Caso(Base, TimestampMixin):
     """Avaliação clínica sem slot. O preço e o prazo são cópias da configuração no momento da criação."""
 
     __tablename__ = "casos"
-    __table_args__ = (Index("ix_casos_estabelecimento_status", "estabelecimento_id", "status"),)
+    __table_args__ = (
+        Index("ix_casos_estabelecimento_status", "estabelecimento_id", "status"),
+        # Um paciente tem no máximo um caso aberto por unidade e modalidade
+        Index(
+            "uq_casos_aberto_por_paciente_modalidade",
+            "cliente_id",
+            "estabelecimento_id",
+            "modalidade",
+            unique=True,
+            postgresql_where=text(
+                "status NOT IN ('CONCLUIDO', 'ENCERRADO_SEM_CONDUTA', 'CONVERTIDO', 'BLOQUEADO_RISCO', 'CANCELADO')"
+            ),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     estabelecimento_id: Mapped[int] = mapped_column(
@@ -86,6 +100,7 @@ class Caso(Base, TimestampMixin):
     prazo_horas: Mapped[int] = mapped_column(Integer, nullable=False)
     prazo_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     primeira_avaliacao: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    queixa: Mapped[str | None] = mapped_column(Text, nullable=True)
     triagem_aprovada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consentimento_termo_versao: Mapped[str | None] = mapped_column(String(20), nullable=True)
     consentimento_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

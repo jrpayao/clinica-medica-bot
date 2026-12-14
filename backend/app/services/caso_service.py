@@ -8,15 +8,19 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.atendimento import Atendimento, AtendimentoStatus
 from app.models.caso import Caso, CasoStatusHistorico, ModalidadeCaso, ModalidadeUnidade, StatusCaso
 from app.models.cliente import Cliente
+from app.services.ia.triagem import classificar_emergencia, orientacao_da_categoria
 
 log = structlog.get_logger(__name__)
 
 S = StatusCaso
+
+INDICE_CASO_ABERTO = "uq_casos_aberto_por_paciente_modalidade"
 
 PADROES = {
     ModalidadeCaso.ASSINCRONA: (9990, 24),  # centavos, horas
@@ -39,6 +43,7 @@ CAMPOS_PERMITIDOS = frozenset(
         "profissional_id",
         "motivo_encerramento",
         "triagem_aprovada_em",
+        "queixa",
         "risco_categoria",
         "alerta_risco",
     }
@@ -153,6 +158,19 @@ async def _primeira_avaliacao(db: AsyncSession, cliente: Cliente) -> bool:
     return caso is None
 
 
+async def _caso_aberto(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeCaso) -> Caso | None:
+    return (
+        await db.execute(
+            select(Caso).where(
+                Caso.cliente_id == cliente.id,
+                Caso.estabelecimento_id == cliente.estabelecimento_id,
+                Caso.modalidade == modalidade,
+                Caso.status.in_(STATUS_ABERTOS),
+            )
+        )
+    ).scalars().first()
+
+
 async def criar_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeCaso) -> Caso:
     """Abre um caso em TRIAGEM; se já há um aberto na mesma modalidade, devolve esse (criação idempotente)."""
     return (await abrir_caso(db, cliente, modalidade))[0]
@@ -163,16 +181,7 @@ async def abrir_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeC
     config = _config_de(modalidade, await _linha(db, cliente.estabelecimento_id, modalidade))
     if not config.ativa:
         raise ModalidadeIndisponivelError()
-    existente = (
-        await db.execute(
-            select(Caso).where(
-                Caso.cliente_id == cliente.id,
-                Caso.estabelecimento_id == cliente.estabelecimento_id,
-                Caso.modalidade == modalidade,
-                Caso.status.in_(STATUS_ABERTOS),
-            )
-        )
-    ).scalars().first()
+    existente = await _caso_aberto(db, cliente, modalidade)
     if existente is not None:
         return existente, False
     caso = Caso(
@@ -184,8 +193,19 @@ async def abrir_caso(db: AsyncSession, cliente: Cliente, modalidade: ModalidadeC
         prazo_horas=config.prazo_horas,
         primeira_avaliacao=await _primeira_avaliacao(db, cliente),
     )
-    db.add(caso)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(caso)
+            await db.flush()
+    except IntegrityError as erro:
+        if INDICE_CASO_ABERTO not in str(erro.orig):
+            raise
+        # outra requisição abriu o caso entre o SELECT e o INSERT: devolve o dela
+        existente = await _caso_aberto(db, cliente, modalidade)
+        if existente is None:
+            raise
+        log.info("caso_corrida_reaproveitado", caso_id=existente.id)
+        return existente, False
     log.info("caso_criado", caso_id=caso.id, estabelecimento_id=caso.estabelecimento_id, modalidade=modalidade)
     return caso, True
 
@@ -227,6 +247,8 @@ async def registrar_consentimento(db: AsyncSession, caso: Caso, ip: str | None) 
     """Guarda o aceite do termo vigente da modalidade. Só vale em TRIAGEM, depois da triagem aprovada."""
     if caso.status != S.TRIAGEM or caso.triagem_aprovada_em is None:
         raise ConsentimentoInvalidoError("O consentimento só pode ser dado após a triagem ser aprovada")
+    if caso.consentimento_em is not None:
+        raise ConsentimentoInvalidoError("O consentimento deste caso já foi registrado")
     config = _config_de(caso.modalidade, await _linha(db, caso.estabelecimento_id, caso.modalidade))
     caso.consentimento_termo_versao = config.termo_versao
     caso.consentimento_em = datetime.now(UTC)
@@ -234,3 +256,41 @@ async def registrar_consentimento(db: AsyncSession, caso: Caso, ip: str | None) 
     await db.flush()
     log.info("caso_consentimento", caso_id=caso.id, termo_versao=config.termo_versao)
     return caso
+
+
+@dataclass(frozen=True)
+class ResultadoTriagem:
+    bloqueado: bool
+    categoria: str | None
+    orientacao: str | None
+    caso: Caso
+
+
+# Sinal marcado pelo paciente -> categoria de risco (a intoxicação e a emergência física usam a orientação clínica)
+CATEGORIA_POR_SINAL = {
+    "ideacao_suicida": "SAUDE_MENTAL",
+    "alucinacoes": "PSICOSE",
+    "agitacao_sem_dormir": "MANIA",
+    "intoxicacao": "CLINICA",
+    "emergencia_fisica": "CLINICA",
+}
+
+
+async def triar_caso(db: AsyncSession, caso: Caso, queixa: str, sinais: dict[str, bool]) -> ResultadoTriagem:
+    """Triagem de risco, uma única vez por caso e antes do pagamento. Risco bloqueia o caso para sempre."""
+    if caso.status != S.TRIAGEM:
+        raise CasoErro("A triagem só pode ser feita enquanto o caso está em triagem")
+    if caso.triagem_aprovada_em is not None:
+        raise CasoErro("A triagem deste caso já foi enviada")
+    categoria = next((cat for sinal, cat in CATEGORIA_POR_SINAL.items() if sinais.get(sinal)), None)
+    if categoria is None:
+        categoria = classificar_emergencia(queixa)
+    if categoria is not None:
+        await transicionar(db, caso, S.BLOQUEADO_RISCO, risco_categoria=categoria, alerta_risco=True)
+        log.warning("caso_bloqueado_por_risco", caso_id=caso.id, categoria=categoria)
+        return ResultadoTriagem(True, categoria, orientacao_da_categoria(categoria), caso)
+    caso.queixa = queixa
+    caso.triagem_aprovada_em = datetime.now(UTC)
+    await db.flush()
+    log.info("caso_triagem_aprovada", caso_id=caso.id)
+    return ResultadoTriagem(False, None, None, caso)

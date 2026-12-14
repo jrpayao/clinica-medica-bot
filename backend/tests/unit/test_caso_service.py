@@ -301,3 +301,51 @@ async def test_consentimento_fora_da_triagem_falha(db_session):
     await _preparar_ate(db_session, caso, StatusCaso.NA_FILA)
     with pytest.raises(ConsentimentoInvalidoError):
         await caso_service.registrar_consentimento(db_session, caso, "10.0.0.1")
+
+
+# ── T175: consentimento único e caso aberto único ────────────────────────────
+
+async def test_consentimento_nao_e_sobrescrito(db_session):
+    _, _, caso = await _caso_ativo(db_session)
+    caso.triagem_aprovada_em = datetime.now(UTC)
+    await caso_service.registrar_consentimento(db_session, caso, "10.0.0.1")
+    primeiro = caso.consentimento_em
+    with pytest.raises(ConsentimentoInvalidoError):
+        await caso_service.registrar_consentimento(db_session, caso, "10.0.0.2")
+    assert caso.consentimento_ip == "10.0.0.1" and caso.consentimento_em == primeiro
+
+
+async def test_banco_recusa_dois_casos_abertos_da_mesma_modalidade(db_session):
+    from sqlalchemy.exc import IntegrityError
+
+    _, cliente, caso = await _caso_ativo(db_session)
+    duplicado = Caso(
+        estabelecimento_id=caso.estabelecimento_id, cliente_id=cliente.id, modalidade=ASSINCRONA,
+        status=StatusCaso.NA_FILA, preco_centavos=1, prazo_horas=1, primeira_avaliacao=True,
+    )
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            db_session.add(duplicado)
+            await db_session.flush()
+
+
+async def test_banco_aceita_novo_caso_depois_de_terminal(db_session):
+    _, cliente, caso = await _caso_ativo(db_session)
+    await caso_service.transicionar(db_session, caso, StatusCaso.BLOQUEADO_RISCO)
+    outro = await caso_service.criar_caso(db_session, cliente, ASSINCRONA)
+    assert outro.id != caso.id
+
+
+async def test_criar_caso_perdendo_a_corrida_devolve_o_existente(db_session, monkeypatch):
+    """O SELECT inicial nao ve o caso (outra requisicao o criou antes); o indice unico acusa e relemos."""
+    _, cliente, caso = await _caso_ativo(db_session)
+    original = caso_service._caso_aberto
+    chamadas = []
+
+    async def _primeira_vez_cega(db, cli, modalidade):
+        chamadas.append(1)
+        return None if len(chamadas) == 1 else await original(db, cli, modalidade)
+
+    monkeypatch.setattr(caso_service, "_caso_aberto", _primeira_vez_cega)
+    devolvido, criado = await caso_service.abrir_caso(db_session, cliente, ASSINCRONA)
+    assert devolvido.id == caso.id and criado is False
